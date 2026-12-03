@@ -183,20 +183,39 @@ async function unpackZip(archive: string, scratch: string, limits: ImportLimits)
 export async function unpackTar(archive: string, scratch: string, limits: ImportLimits): Promise<void> {
   let count = 0;
   let total = 0;
-  await tar.extract({
-    file: archive,
-    cwd: scratch,
-    preservePaths: false, // strips absolute paths and `..` segments
-    filter: (_p, entry) => {
-      const e = entry as { type?: string; size?: number };
-      if (e.type && e.type !== 'File') return false;
-      count++;
-      total += e.size ?? 0;
-      if (count > limits.maxEntries) throw new ArchiveLimitError(`Archive has too many entries (limit ${limits.maxEntries})`);
-      if (total > limits.maxTotalBytes) throw new ArchiveLimitError(`Archive expands beyond ${limits.maxTotalBytes} bytes`);
-      return true;
-    },
-  });
+  try {
+    await tar.extract({
+      file: archive,
+      cwd: scratch,
+      preservePaths: false, // strips absolute paths and `..` segments
+      filter: (_p, entry) => {
+        if (entry.type && entry.type !== 'File') return false;
+        count++;
+        total += entry.size ?? 0;
+        // tar 8 treats a throw out of `filter` as an error that stops the extraction even without
+        // `strict` (README, "strict"), so the entries after the one that tripped a cap are never written.
+        if (count > limits.maxEntries) throw new ArchiveLimitError(`Archive has too many entries (limit ${limits.maxEntries})`);
+        if (total > limits.maxTotalBytes) throw new ArchiveLimitError(`Archive expands beyond ${limits.maxTotalBytes} bytes`);
+        return true;
+      },
+    });
+  } catch (err) {
+    if (err instanceof ValidationError) throw err;
+    const tarError = err as { tarCode?: unknown; message?: unknown };
+    // tar 8 also stops a read whose decompressed size is more than `maxDecompressionRatio` (1000) times the
+    // compressed size. That is a size cap like the two above, so it is reported as one rather than as
+    // a library error.
+    if (tarError.tarCode === 'TAR_ABORT' && typeof tarError.message === 'string' && tarError.message.includes('decompression ratio')) {
+      throw new ArchiveLimitError('Archive expands far beyond its compressed size and was refused as a decompression bomb');
+    }
+    // A truncated or corrupt archive is the uploader's file, not a server fault. tar 8 throws for it even
+    // without `strict` (a cut-off tar is `TAR_BAD_ARCHIVE`, a cut-off or corrupt gzip stream is `TAR_ABORT`);
+    // left raw, it would reach the admin error handler as a 500.
+    if (tarError.tarCode === 'TAR_BAD_ARCHIVE' || tarError.tarCode === 'TAR_ABORT') {
+      throw new ValidationError(`${path.basename(archive)} is corrupt or truncated and cannot be read as a tar archive`);
+    }
+    throw err;
+  }
 }
 
 async function unpackRar(archive: string, scratch: string, limits: ImportLimits): Promise<void> {
