@@ -627,7 +627,7 @@ describe('the question set travels with the project (ADR-0051)', () => {
 
   it('writes no entry for a project without questions, and imports it with none', async () => {
     const entries: string[] = [];
-    await tar.list({ file: emptyArchive, onReadEntry: (entry) => entries.push(entry.path) });
+    await tar.list({ file: emptyArchive, onEntry: (entry) => entries.push(entry.path) });
     expect(entries.some((e) => e.endsWith('golden-questions.ndjson'))).toBe(false);
 
     const report = await importProject(here(), emptyArchive, 'imported-without');

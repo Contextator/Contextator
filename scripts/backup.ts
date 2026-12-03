@@ -228,7 +228,21 @@ export async function runBackup(deps: BackupDeps, outPath: string): Promise<Back
   const entries = [MANIFEST_ENTRY, README_ENTRY, DATABASE_ENTRY];
   if (uploads.length > 0) entries.push(DATA_PREFIX);
   await fs.mkdir(path.dirname(path.resolve(outPath)), { recursive: true });
-  await tar.create({ gzip: true, file: path.resolve(outPath), cwd: tools.scratch.local, portable: true }, entries);
+  // `strict` because tar 8 reports an entry that is not on disk as a warning where tar 7 threw: without it a
+  // run whose `database.dump` never got written would still exit 0 with an archive that cannot be restored.
+  // tar leaves the half-written file behind on an error, and a file at the operator's path looks like a backup.
+  //
+  // The file is opened (and truncated, exactly as tar's own open would) *before* tar runs, so that the cleanup
+  // below only ever removes a file this run opened. A path tar could not open — a read-only older backup, say —
+  // fails here, untouched, instead of being unlinked by a `catch` that merely shares its name.
+  const target = path.resolve(outPath);
+  await (await fs.open(target, 'w')).close();
+  try {
+    await tar.create({ gzip: true, file: target, cwd: tools.scratch.local, portable: true, strict: true }, entries);
+  } catch (err) {
+    await fs.rm(target, { force: true }).catch(() => undefined);
+    throw err;
+  }
   const bytes = (await fs.stat(path.resolve(outPath))).size;
 
   say('');

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import nodePath from 'node:path';
@@ -959,7 +960,7 @@ describe('the backup command, and the instance it is asked to bring back', () =>
   describe('what one archive holds', () => {
     it('carries the database, the upload tree and a manifest that is read first', async () => {
       const entries: string[] = [];
-      await tar.list({ file: archive, onReadEntry: (entry) => entries.push(entry.path) });
+      await tar.list({ file: archive, onEntry: (entry) => entries.push(entry.path) });
       expect(entries[0]).toBe('manifest.json');
       expect(entries).toContain('README.txt');
       expect(entries).toContain('database.dump');
@@ -1155,6 +1156,79 @@ describe('the backup command, and the instance it is asked to bring back', () =>
       // The code alone would also be satisfied by a check that ran `pg_restore` first and refused
       // afterwards; that is the one ordering `--check` promises never to have.
       expect(ran).toEqual([]);
+    });
+  });
+
+  describe('an archive entry that is not on disk when the archive is written (tar 8 `strict`)', () => {
+    /**
+     * tar 8 reports a path of `create()` that does not exist as a warning and packs the rest, where tar 7
+     * threw. Left at that default, a `database.dump` that vanished between the dump and the pack would
+     * exit 0 with an archive no restore can use. `strict: true` turns the warning back into the failure
+     * it always was, and the half-written file must not stay at the operator's path looking like a backup.
+     */
+    it('fails the backup and leaves no archive behind', async () => {
+      const strictScratch = { local: nodePath.join(exchangeDir, 'strict-scratch'), remote: `${EXCHANGE_DIR}/strict-scratch` };
+      const out = nodePath.join(exchangeDir, 'strict-missing-dump.tar.gz');
+      await fsp.rm(strictScratch.local, { recursive: true, force: true });
+      await fsp.rm(out, { force: true });
+
+      try {
+        await expect(
+          runBackup(
+            {
+              db: cli.db,
+              config: loadConfig({ DATABASE_URL: cli.url, DATA_DIR: dataDir, SECRET_KEY: BACKUP_KEY }),
+              tools: containerTools(strictScratch.local, strictScratch.remote),
+              topology: describeTopology({ DATABASE_URL: cli.url }),
+              // `say` runs after the dump was sized and before the archive is written, which is the window
+              // a dump file could disappear in; removing it here is how the test stands in that window.
+              say: (line) => {
+                if (line.includes('database.dump —')) rmSync(nodePath.join(strictScratch.local, 'database.dump'), { force: true });
+              },
+            },
+            out,
+          ),
+        ).rejects.toThrow();
+        expect(await fsp.stat(out).catch(() => null)).toBeNull();
+      } finally {
+        await fsp.rm(strictScratch.local, { recursive: true, force: true });
+        await fsp.rm(out, { force: true });
+      }
+    });
+  });
+
+  describe('an archive path that cannot be opened for writing', () => {
+    /**
+     * The cleanup after a failed `create` exists for the half-written file this run made. It must not reach
+     * a file this run never opened: a read-only older backup at the same `--out` is refused by the open, and
+     * unlinking needs only the directory's permission, so a blanket `rm` would turn that refusal into a loss.
+     */
+    it.skipIf(process.getuid?.() === 0)('refuses, and the backup that was already there survives', async () => {
+      const strictScratch = { local: nodePath.join(exchangeDir, 'readonly-scratch'), remote: `${EXCHANGE_DIR}/readonly-scratch` };
+      const out = nodePath.join(exchangeDir, 'readonly-existing.tar.gz');
+      await fsp.rm(strictScratch.local, { recursive: true, force: true });
+      await fsp.rm(out, { force: true });
+      await fsp.writeFile(out, 'the previous backup');
+      await fsp.chmod(out, 0o444);
+
+      try {
+        await expect(
+          runBackup(
+            {
+              db: cli.db,
+              config: loadConfig({ DATABASE_URL: cli.url, DATA_DIR: dataDir, SECRET_KEY: BACKUP_KEY }),
+              tools: containerTools(strictScratch.local, strictScratch.remote),
+              topology: describeTopology({ DATABASE_URL: cli.url }),
+              say: () => {},
+            },
+            out,
+          ),
+        ).rejects.toMatchObject({ code: 'EACCES' });
+        expect(await fsp.readFile(out, 'utf8')).toBe('the previous backup');
+      } finally {
+        await fsp.rm(strictScratch.local, { recursive: true, force: true });
+        await fsp.rm(out, { force: true });
+      }
     });
   });
 

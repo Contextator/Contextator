@@ -63,13 +63,15 @@ export const transferRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async (ap
 
     // The staging directory outlives this handler by exactly as long as the stream does. `close` on the
     // raw response covers the client that disconnects halfway, which is the case a `finally` here misses.
+    // The stream is a Node `Readable` over tar 8's web stream (ADR-0051), so a download that completes, a
+    // client that drops and a tar error each end it with one of `end`, `close` or `error`; `finish` runs once.
     let done = false;
     const finish = (): void => {
       if (done) return;
       done = true;
       void result.cleanup();
     };
-    result.stream.on('end', finish).on('error', finish);
+    result.stream.on('end', finish).on('error', finish).on('close', finish);
     reply.raw.on('close', finish);
 
     return reply
