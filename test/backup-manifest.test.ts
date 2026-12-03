@@ -1,7 +1,9 @@
-import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { readdirSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import nodePath from 'node:path';
+import { gzipSync } from 'node:zlib';
 import * as tar from 'tar';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -469,6 +471,98 @@ describe('reading the manifest out of an archive', () => {
     const plain = nodePath.join(dir, 'plain.tar.gz');
     await writeFile(plain, 'this is not an archive', 'utf8');
     await expect(readArchiveManifest(plain)).rejects.toMatchObject({ code: 'not_a_backup' });
+  });
+
+  /**
+   * tar 8 detects compression itself and reads an uncompressed `.tar` without complaint, so "this was
+   * not gzipped" is no longer something the library refuses for us: the reader checks the magic bytes.
+   */
+  it('refuses a plain, uncompressed tar that holds nothing but a manifest', async () => {
+    await writeFile(nodePath.join(stage, 'manifest.json'), JSON.stringify(manifest()), 'utf8');
+    const plainTar = nodePath.join(dir, 'manifest-only.tar');
+    await tar.create({ file: plainTar, cwd: stage, portable: true }, ['manifest.json']);
+    await expect(readArchiveManifest(plainTar)).rejects.toMatchObject({
+      code: 'not_a_backup',
+      message: expect.stringContaining('not a gzipped tar'),
+    });
+  });
+
+  it('refuses a file shorter than the gzip magic, and one that is empty', async () => {
+    const one = nodePath.join(dir, 'one-byte.tar.gz');
+    await writeFile(one, Buffer.from([0x1f]));
+    await expect(readArchiveManifest(one)).rejects.toMatchObject({ code: 'not_a_backup' });
+    const empty = nodePath.join(dir, 'empty.tar.gz');
+    await writeFile(empty, '');
+    await expect(readArchiveManifest(empty)).rejects.toMatchObject({ code: 'not_a_backup' });
+  });
+
+  it('refuses a corrupt gzip stream, and a gzip stream that is not a tar, as not a backup', async () => {
+    const corrupt = nodePath.join(dir, 'corrupt.tar.gz');
+    await writeFile(corrupt, Buffer.concat([Buffer.from([0x1f, 0x8b]), Buffer.from('garbage that is not deflate data')]));
+    await expect(readArchiveManifest(corrupt)).rejects.toMatchObject({
+      code: 'not_a_backup',
+      message: expect.stringContaining('cut off or corrupt'),
+    });
+    const notTar = nodePath.join(dir, 'not-a-tar.tar.gz');
+    await writeFile(notTar, gzipSync(Buffer.from('this is gzip, but it is not a tar archive. '.repeat(100))));
+    await expect(readArchiveManifest(notTar)).rejects.toMatchObject({ code: 'not_a_backup' });
+  });
+
+  it('refuses an archive cut off inside the manifest, and reads one cut off after it', async () => {
+    // An incompressible database keeps the manifest in the first bytes of the file, so a cut can fall on either side of it.
+    const incompressible = nodePath.join(stage, 'database.dump');
+    await writeFile(incompressible, randomBytes(512 * 1024));
+    try {
+      const full = await archiveOf(JSON.stringify(manifest()), ['manifest.json', 'database.dump']);
+      const bytes = await readFile(full);
+      const insideManifest = nodePath.join(dir, 'cut-in-manifest.tar.gz');
+      await writeFile(insideManifest, bytes.subarray(0, 40));
+      await expect(readArchiveManifest(insideManifest)).rejects.toMatchObject({
+        code: 'not_a_backup',
+        message: expect.stringContaining('cut off or corrupt'),
+      });
+      // The same archive, cut deep inside the dump: the manifest has been delivered and the restore's extraction is the one that refuses it.
+      const afterManifest = nodePath.join(dir, 'cut-after-manifest.tar.gz');
+      await writeFile(afterManifest, bytes.subarray(0, Math.floor(bytes.length / 2)));
+      await expect(readArchiveManifest(afterManifest)).resolves.toMatchObject({ kind: MANIFEST_KIND });
+    } finally {
+      await writeFile(incompressible, Buffer.alloc(2 * 1024 * 1024, 7));
+    }
+  });
+
+  it('refuses a well-formed gzip whose tar was cut off inside the manifest', async () => {
+    await writeFile(nodePath.join(stage, 'manifest.json'), JSON.stringify(manifest()), 'utf8');
+    const plainTar = nodePath.join(dir, 'to-cut.tar');
+    await tar.create({ file: plainTar, cwd: stage, portable: true }, ['manifest.json']);
+    const cut = nodePath.join(dir, 'tar-cut.tar.gz');
+    // One header block and a few bytes of the body, then the gzip stream ends cleanly.
+    await writeFile(cut, gzipSync((await readFile(plainTar)).subarray(0, 512 + 20)));
+    await expect(readArchiveManifest(cut)).rejects.toMatchObject({ code: 'not_a_backup', message: expect.stringContaining('cut off or corrupt') });
+  });
+
+  it('refuses a manifest above the size limit without reading it whole', async () => {
+    const file = await archiveOf(JSON.stringify({ ...manifest(), padding: 'x'.repeat(5 * 1024 * 1024) }));
+    await expect(readArchiveManifest(file)).rejects.toMatchObject({ code: 'unreadable_manifest' });
+  });
+
+  it('leaves no file descriptor open behind it, whichever way it ends', async () => {
+    const fdCount = (): number | null => {
+      try {
+        return readdirSync('/dev/fd').length;
+      } catch {
+        return null; // no /dev/fd on this platform: nothing to measure
+      }
+    };
+    const good = await archiveOf(JSON.stringify(manifest()));
+    const notFirst = await archiveOf(JSON.stringify(manifest()), ['database.dump', 'manifest.json']);
+    const before = fdCount();
+    for (let i = 0; i < 20; i++) {
+      await readArchiveManifest(good);
+      await readArchiveManifest(notFirst).catch(() => undefined);
+    }
+    // Closing a destroyed stream finishes on a later tick.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (before !== null) expect(fdCount()).toBe(before);
   });
 });
 

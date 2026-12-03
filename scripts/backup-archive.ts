@@ -3,7 +3,6 @@ import { createHmac } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createGunzip } from 'node:zlib';
 import * as tar from 'tar';
 import { z } from 'zod';
 import { describeCredentialSourceTypes } from '../src/services/encrypted-fields.js';
@@ -542,6 +541,24 @@ function runLocal(command: string, args: string[], env: NodeJS.ProcessEnv): Prom
   });
 }
 
+/** The two bytes every gzip stream starts with. */
+const GZIP_MAGIC = [0x1f, 0x8b];
+
+/**
+ * Whether the file starts with the gzip magic bytes. A file shorter than two bytes does not; a file that
+ * cannot be opened or read rejects with the filesystem's own error, as it always did.
+ */
+async function startsWithGzipMagic(archivePath: string): Promise<boolean> {
+  const handle = await fs.open(archivePath, 'r');
+  try {
+    const head = Buffer.alloc(GZIP_MAGIC.length);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    return bytesRead === head.length && head.every((byte, i) => byte === GZIP_MAGIC[i]);
+  } finally {
+    await handle.close();
+  }
+}
+
 /**
  * Reads `manifest.json` out of a `.tar.gz` **without unpacking the rest of it**.
  *
@@ -549,75 +566,69 @@ function runLocal(command: string, args: string[], env: NodeJS.ProcessEnv): Prom
  * after it**: a backup of a real instance is gigabytes, and every refusal this file makes is decided
  * from these few hundred bytes.
  *
- * The pipeline is built by hand rather than taken from `tar.list`, and the reason is worth recording.
- * `tar.list` offers an entry callback but no way to say *stop*, and the obvious workaround — throwing
- * out of the callback — does not abort the read: the throw happens inside an `EventEmitter` and leaves
- * the process with an **uncaught exception** rather than a rejected promise. Measured, with a probe
- * that built a two-entry archive and waited: the read never settled and the process died at the
- * `throw`. So the source, the gunzip and the parser are held here, and the first thing that settles
- * destroys all three.
+ * **The history is worth keeping, because the code has been rewritten twice for it.** The first version
+ * of this reader used `tar.list` (tar 7), which offers an entry callback but no way to say *stop*, and
+ * the obvious workaround — throwing out of the callback — does not abort the read: the throw happens
+ * inside an `EventEmitter` and leaves the process with an **uncaught exception** rather than a rejected
+ * promise. Measured, with a probe that built a two-entry archive and waited: the read never settled and
+ * the process died at the `throw`. The second version therefore held the source, the gunzip and the
+ * `Parser` by hand and destroyed all three on the first result.
+ *
+ * Since tar 8 none of that machinery is needed: `tar.entries()` is an async iterator, so the read stops
+ * by leaving the loop, which closes the iterator and releases the input. What the library now does for
+ * us it also does *differently*, and one difference is a decision of ours: tar 8 detects the compression
+ * itself and reads a plain `.tar` as readily as a gzipped one, where tar 7's hand-built `createGunzip`
+ * turned a plain `.tar` into a zlib error and so into `not_a_backup`. `backup` only ever writes gzip, so
+ * the two magic bytes are checked here, before the archive is read, and everything else is refused the
+ * way it always was.
  */
 export async function readArchiveManifest(archivePath: string): Promise<Manifest> {
-  const body = await new Promise<Buffer | null>((resolve, reject) => {
+  const notGzip = (): BackupRefused =>
+    new BackupRefused('not_a_backup', `"${archivePath}" is not a gzipped tar archive, so it is not one this command wrote.`);
+  // Gzip by its first bytes but unreadable past them: said as what it is, so the operator re-downloads
+  // or re-copies the file instead of hunting for the wrong format. The code is the same one.
+  const damaged = (): BackupRefused =>
+    new BackupRefused('not_a_backup', `"${archivePath}" is cut off or corrupt, so its manifest cannot be read. Copy or download the archive again.`);
+  if (!(await startsWithGzipMagic(archivePath))) throw notGzip();
+
+  const body = await (async (): Promise<Buffer | null> => {
     const source = createReadStream(archivePath);
-    const gunzip = createGunzip();
-    const parser = new tar.Parser();
-    let settled = false;
-
-    const finish = (value: Buffer | null, err?: Error): void => {
-      if (settled) return;
-      settled = true;
-      // Destroyed in the order the data flows, so nothing downstream is handed a chunk of a stream
-      // that has already gone. Anything any of them emits afterwards is swallowed by `settled`.
-      source.destroy();
-      gunzip.destroy();
-      parser.end();
-      if (err) reject(err);
-      else resolve(value);
-    };
-
-    parser.on('entry', (entry) => {
-      if (settled) {
-        entry.resume();
-        return;
-      }
-      if (entry.path !== MANIFEST_ENTRY) {
-        // Anything before the manifest means this file was not written by `backup`. Said from the
-        // first entry rather than after streaming a whole archive to find out it never arrives.
-        finish(
-          null,
-          new BackupRefused(
+    try {
+      // The first result — a refusal, or the manifest's bytes — leaves the loop, and leaving it closes the iterator.
+      for await (const entry of tar.entries(source, { file: archivePath })) {
+        if (entry.path !== MANIFEST_ENTRY) {
+          // Anything before the manifest means this file was not written by `backup`. Said from the
+          // first entry rather than after streaming a whole archive to find out it never arrives.
+          throw new BackupRefused(
             'not_a_backup',
             `The first entry in this archive is "${entry.path}", not "${MANIFEST_ENTRY}". ` +
               'A Contextator instance backup always writes its manifest first, so this file was written by something else.',
-          ),
-        );
-        return;
-      }
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      entry.on('data', (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes > MAX_MANIFEST_BYTES) {
-          finish(null, new BackupRefused('unreadable_manifest', 'The manifest in this archive is implausibly large.'));
-          return;
+          );
         }
-        chunks.push(chunk);
-      });
-      entry.on('end', () => finish(Buffer.concat(chunks)));
-    });
-
-    // A plain `.tar`, a text file with the right name, a truncated download: all of them arrive here
-    // as a zlib error, and a zlib error is not a sentence anybody can act on.
-    gunzip.on('error', () =>
-      finish(null, new BackupRefused('not_a_backup', `"${archivePath}" is not a gzipped tar archive, so it is not one this command wrote.`)),
-    );
-    source.on('error', (err) => finish(null, err));
-    parser.on('error', (err) => finish(null, err as Error));
-    parser.on('end', () => finish(null));
-
-    source.pipe(gunzip).pipe(parser);
-  });
+        // Counted as it arrives, never `bytes()`: a manifest that lies about its size is refused at the
+        // limit instead of being held in memory first.
+        const chunks: Uint8Array[] = [];
+        let bytes = 0;
+        for await (const chunk of entry.body) {
+          bytes += chunk.length;
+          if (bytes > MAX_MANIFEST_BYTES) throw new BackupRefused('unreadable_manifest', 'The manifest in this archive is implausibly large.');
+          chunks.push(chunk);
+        }
+        // The archive ended inside the manifest: the entry header promised more than the body delivered.
+        if (bytes < (entry.size ?? 0)) throw damaged();
+        return Buffer.concat(chunks);
+      }
+      return null;
+    } catch (err) {
+      // A truncated or corrupt gzip stream, or a tar the library cannot make sense of: all of them
+      // arrive here as a library error, and a library error is not a sentence anybody can act on. A
+      // filesystem error (no `tarCode`) is left as it was.
+      if (typeof (err as { tarCode?: unknown }).tarCode === 'string') throw damaged();
+      throw err;
+    } finally {
+      source.destroy();
+    }
+  })();
 
   if (!body) throw new BackupRefused('not_a_backup', `This archive holds no "${MANIFEST_ENTRY}", so it is not a Contextator instance backup.`);
   let raw: unknown;

@@ -397,7 +397,7 @@ describe('the fixture, indexed', () => {
 
     expect(result.manifest.excluded.documentFindings).toBe(7);
     const entries: string[] = [];
-    await tar.t({ file: archive, onReadEntry: (entry) => entries.push(entry.path) });
+    await tar.list({ file: archive, onEntry: (entry) => entries.push(entry.path) });
     expect(entries.some((name) => name.includes('finding'))).toBe(false);
     expect(entries).toContain('manifest.json');
   }, 60_000);

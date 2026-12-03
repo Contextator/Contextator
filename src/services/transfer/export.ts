@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { createWriteStream, type Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { and, asc, count, eq, gt, inArray, sql } from 'drizzle-orm';
 import * as tar from 'tar';
 import type { Config } from '../../config.js';
@@ -62,7 +64,7 @@ const STAGING = '.transfer';
 
 export interface ProjectExport {
   /** The tarball, as a stream. Consume it, then call `cleanup()`. */
-  stream: NodeJS.ReadableStream;
+  stream: Readable;
   manifest: Manifest;
   /** The filename a browser should save it as. */
   filename: string;
@@ -260,8 +262,14 @@ export async function exportProject(
     if (questions.length > 0) entries.push(GOLDEN_QUESTIONS_ENTRY);
     if (uploads.uploadFiles > 0) entries.push(DATA_PREFIX);
 
+    // tar 8 hands back a web `ReadableStream` when no `file` is given; `Readable.fromWeb` keeps it a pull-based
+    // stream, so the archive still goes to the reply a chunk at a time and never collects in memory (ADR-0051).
+    // `strict` because an entry that vanished from staging is a warning in tar 8 and was an error in 7: a
+    // tarball that quietly lacks `documents.ndjson` must fail the download, not look like a smaller export.
+    const archive = tar.create({ gzip: true, cwd: staging, portable: true, strict: true }, entries);
     return {
-      stream: tar.create({ gzip: true, cwd: staging, portable: true }, entries) as unknown as NodeJS.ReadableStream,
+      // The cast bridges the DOM and `node:stream/web` declarations of one and the same object.
+      stream: Readable.fromWeb(archive as unknown as NodeWebReadableStream<Uint8Array>),
       manifest,
       filename: `${project.name}-${manifest.createdAt.slice(0, 10)}.tar.gz`,
       cleanup,

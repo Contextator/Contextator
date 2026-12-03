@@ -1,15 +1,19 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
 
 import { and, eq, sql } from 'drizzle-orm';
+import Fastify, { type FastifyInstance } from 'fastify';
 import * as tar from 'tar';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 
+import { transferRoutes } from '../../src/admin/transfer-routes.js';
 import type { Config } from '../../src/config.js';
+import type { AppContext } from '../../src/context.js';
 import type { Db } from '../../src/db/client.js';
 import {
   chunks,
@@ -418,6 +422,30 @@ describe('exporting a project', () => {
   }, 120_000);
 
   /**
+   * tar 8 warns, and carries on, when a path of `create()` is gone; tar 7 threw. The download has
+   * already started by the time that is noticed, so the only honest outcome is a stream that errors —
+   * a tarball that quietly lacks `documents.ndjson` would import as an empty project.
+   */
+  it('errors the stream, instead of finishing short, when an entry vanishes from staging', async () => {
+    const [project] = await origin.db.select().from(projects).where(eq(projects.id, projectId));
+    const result = await exportProject(
+      { db: origin.db, config: configFor(originDataDir), product: { name: 'contextator', version: '0.1.0-test' } },
+      project,
+    );
+    try {
+      const [staged] = await fs.readdir(path.join(originDataDir, '.transfer'));
+      await fs.rm(path.join(originDataDir, '.transfer', staged, 'documents.ndjson'));
+
+      const sink = path.join(tmpdir(), `contextator-short-${randomUUID()}.tar.gz`);
+      await expect(pipeline(result.stream, createWriteStream(sink))).rejects.toThrow();
+      await fs.rm(sink, { force: true });
+    } finally {
+      await result.cleanup();
+    }
+    expect(await fs.readdir(path.join(originDataDir, '.transfer')).catch(() => [])).toEqual([]);
+  }, 60_000);
+
+  /**
    * **Asserted against the bytes, not against the code that wrote them.** Every entry of the tarball
    * is read back off the disk and searched for each value the exclusion list says stayed behind. A
    * test that asked `exportedSource()` what it emitted would pass just as happily if some other part
@@ -459,6 +487,98 @@ describe('exporting a project', () => {
     // number it had at home is recorded in the manifest as provenance rather than as data.
     expect(documentsFile).not.toContain('indexGeneration');
   });
+});
+
+/**
+ * The staging directory of an export outlives the handler by as long as the stream does (ADR-0051), and the
+ * stream is now a Node `Readable` over tar 8's web stream. Each way a download can end has to remove it.
+ */
+describe('GET /api/projects/:id/export', () => {
+  let app: FastifyInstance;
+  let address: string;
+  const staging = (): string => path.join(originDataDir, '.transfer');
+  const settled = async (): Promise<string[]> => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const left = await fs.readdir(staging()).catch(() => [] as string[]);
+      if (left.length === 0) return left;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return fs.readdir(staging()).catch(() => [] as string[]);
+  };
+
+  /** Set by the one test that makes tar fail after the reply started; the hook runs after the handler built the stream. */
+  let breakStaging = false;
+
+  beforeAll(async () => {
+    app = Fastify({ logger: false });
+    app.addHook('onSend', async (_req, _reply, payload) => {
+      if (!breakStaging) return payload;
+      for (const dir of await fs.readdir(staging())) await fs.rm(path.join(staging(), dir, 'documents.ndjson'), { force: true });
+      return payload;
+    });
+    const ctx = { db: origin.db, config: configFor(originDataDir), embeddings: { id: MODEL_ID, dimensions: DIMS }, version: '0.1.0-test' };
+    await app.register(transferRoutes, { ctx: ctx as unknown as AppContext });
+    address = await app.listen({ host: '127.0.0.1', port: 0 });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('serves a gzip tarball and removes the staging directory once it was read to the end', async () => {
+    const response = await fetch(`${address}/api/projects/${projectId}/export`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('application/gzip');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    // The gzip magic: the body is the archive itself and not a JSON rendering of a stream object.
+    expect([bytes[0], bytes[1]]).toEqual([0x1f, 0x8b]);
+    expect(await settled()).toEqual([]);
+  }, 60_000);
+
+  it('removes the staging directory when tar fails while the archive is being sent', async () => {
+    breakStaging = true;
+    // 'delivered' is the outcome the hook exists to prevent: if the removal ever stops biting, the download finishes
+    // normally, staging is cleaned by `end`, and a test that only looked at the disk would stay green.
+    let outcome: 'delivered' | 'failed' = 'delivered';
+    try {
+      const response = await fetch(`${address}/api/projects/${projectId}/export`);
+      if (response.status !== 200) outcome = 'failed';
+      else await response.arrayBuffer();
+    } catch {
+      outcome = 'failed';
+    } finally {
+      breakStaging = false;
+    }
+    expect(outcome).toBe('failed');
+    expect(await settled()).toEqual([]);
+  }, 60_000);
+
+  it('removes the staging directory when the client goes away before the end', async () => {
+    // Incompressible and larger than the socket buffers, so that the download is still in flight when it is dropped.
+    const [source] = await origin.db.select().from(documentSources).where(eq(documentSources.id, uploadSourceId));
+    const big = path.join(sourceCurrentDir(originDataDir, source.projectId, source.id), 'big-incompressible.bin');
+    await fs.writeFile(big, randomBytes(48 * 1024 * 1024));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const request = http.get(`${address}/api/projects/${projectId}/export`, (res) => {
+          res.once('data', () => {
+            // The staging directory exists while the stream is being read.
+            fs.readdir(staging())
+              .then((left) => {
+                expect(left).toHaveLength(1);
+                request.destroy();
+                resolve();
+              })
+              .catch(reject);
+          });
+        });
+        request.on('error', () => undefined);
+      });
+      expect(await settled()).toEqual([]);
+    } finally {
+      await fs.rm(big, { force: true });
+    }
+  }, 60_000);
 });
 
 describe('importing it into a second instance', () => {

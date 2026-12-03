@@ -10,6 +10,14 @@ could change a public contract in a minor version.
 
 ## [Unreleased]
 
+### Changed
+
+- **`tar` is upgraded from 7 to 8**, which reads and writes the project export, the backup archive and the upload
+  extraction through its new stream API and drops four of tar 7's sub-dependencies. The backup and export writers now
+  run `tar.create` in `strict` mode, because tar 8 would otherwise pack what it finds and only warn about an entry
+  missing from disk. Nothing visible changes: the archive layout, entry order, file names and the upload limits are
+  as before.
+
 ## [1.0.0] - 2026-11-04
 
 ### Added
