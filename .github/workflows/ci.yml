@@ -237,7 +237,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
 
       # No `services:` block on purpose. ubuntu-latest already runs a Docker daemon, and testcontainers
-      # starts pgvector/pgvector:pg16 itself, waits for it and stops it afterwards — which is the same
+      # starts pgvector/pgvector:0.8.7-pg16 itself, waits for it and stops it afterwards — which is the same
       # code path a contributor runs locally. A service container would work only here, and the two
       # paths would drift until the one that is harder to run stopped being run (ADR-0031).
       #
@@ -514,7 +514,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
         if: steps.relevant.outputs.run == 'true'
 
-      # No database is handed to it, so it starts pgvector/pgvector:pg16 through the same testcontainers
+      # No database is handed to it, so it starts pgvector/pgvector:0.8.7-pg16 through the same testcontainers
       # harness the integration suite uses, carves a database out of it and drops both at the end
       # (ADR-0034). The numbers go to the run summary, where they can be read without downloading
       # anything, and the JSON goes to an artifact so two runs can be diffed.
