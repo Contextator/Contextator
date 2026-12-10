@@ -18,14 +18,16 @@ import { createDb, type Db } from '../../../src/db/client.js';
  */
 
 /**
- * `pgvector/pgvector:pg16` is a **floating tag**. It is rebuilt whenever PostgreSQL 16 or pgvector
- * publishes, so two runs a month apart are not guaranteed to be the same image. It lives here, in one
- * constant, so pinning it to a digest is a one-line change rather than a search — and
- * `pgvectorVersion()` below reads the installed extension version back out of the running server,
- * because Phase 1 depends on pgvector 0.8 for `hnsw.iterative_scan`. Nothing asserts on it yet; when
- * something must, `requirePgvectorAtLeast(db, '0.8')` is the whole of it.
+ * Pinned to a pgvector release rather than the floating `pgvector/pgvector:pg16`, which is rebuilt
+ * whenever PostgreSQL 16 or pgvector publishes: on 2026-12-08 it moved from pgvector 0.8.7 to 1.0.0,
+ * where `hnsw.iterative_scan` no longer defaults to `off`, and `hnsw-scan.itest.ts` — which asserts
+ * the extension's own defaults — went red on `main` with no change in this repository. Moving to a
+ * newer pgvector is a deliberate edit of this one constant; `CONTEXTATOR_TEST_IMAGE` overrides it for
+ * a single run. `pgvectorVersion()` below reads the installed extension version back out of the
+ * running server, because Phase 1 depends on pgvector 0.8 for `hnsw.iterative_scan`;
+ * `requirePgvectorAtLeast(db, '0.8')` is the guard for a suite that needs it.
  */
-export const PGVECTOR_IMAGE = process.env.CONTEXTATOR_TEST_IMAGE ?? 'pgvector/pgvector:pg16';
+export const PGVECTOR_IMAGE = process.env.CONTEXTATOR_TEST_IMAGE ?? 'pgvector/pgvector:0.8.7-pg16';
 
 /** The dimension the suite builds its schemas and its hand-written vectors at. */
 export const TEST_EMBEDDING_DIMENSIONS = 384;
