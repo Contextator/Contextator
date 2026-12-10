@@ -78,7 +78,7 @@ where they look. CI does not skip them — the `test` job caches the same direct
 miss, and an absent cache fails the job rather than quietly reporting three fewer assertions than the
 suite claims.
 
-**`npm run test:integration` does need a container runtime.** It starts `pgvector/pgvector:pg16` itself
+**`npm run test:integration` does need a container runtime.** It starts `pgvector/pgvector:0.8.7-pg16` itself
 through testcontainers, gives every test file its own database and throws the container away afterwards —
 `docker-compose.dev.yml` is not involved and nothing has to be started by hand. The first run pulls a
 460 MB image and is a minute or two slower than every run after it.
