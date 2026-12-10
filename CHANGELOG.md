@@ -12,6 +12,9 @@ could change a public contract in a minor version.
 
 ### Changed
 
+- **The `full` image is built on `pgvector/pgvector:0.8.7-pg16`** instead of the floating `pgvector/pgvector:pg16`,
+  which moved to pgvector 1.0.0 on a Debian trixie base on 2026-12-08. The embedded database stays on the pgvector 0.8
+  line and the Debian bookworm base the image has shipped on so far; `docker-compose.dev.yml` uses the same tag.
 - **`tar` is upgraded from 7 to 8**, which reads and writes the project export, the backup archive and the upload
   extraction through its new stream API and drops four of tar 7's sub-dependencies. The backup and export writers now
   run `tar.create` in `strict` mode, because tar 8 would otherwise pack what it finds and only warn about an entry

@@ -47,7 +47,7 @@ import { chunkVectors, crowdedProbes, DIMS, TARGET, type TenantSpec, tenancyCorp
  * lock of creating a project, and what the instance looks like at a hundred tenants.
  *
  * `HNSW_TENANCY_DATABASE_URL` (or `EVAL_DATABASE_URL`) points at a PostgreSQL to carve throwaway
- * databases out of; without either a `pgvector/pgvector:pg16` container is started and stopped.
+ * databases out of; without either a `pgvector/pgvector:0.8.7-pg16` container is started and stopped.
  */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

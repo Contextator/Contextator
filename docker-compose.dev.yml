@@ -6,7 +6,7 @@ name: contextator-dev
 
 services:
   db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:0.8.7-pg16
     container_name: contextator-dev-db
     environment:
       POSTGRES_USER: contextator

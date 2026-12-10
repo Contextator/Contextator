@@ -65,7 +65,7 @@ jobs:
   # One job, not two. It used to be `verify` building amd64 and asserting against it, then a
   # separate `publish` job building both architectures over again and pushing that — connected only
   # by `cache-from: type=gha`, and a remote cache is allowed to evict between two jobs, and
-  # `Dockerfile`'s base images (`node:24-bookworm-slim`, `pgvector/pgvector:pg16`) are mutable tags
+  # `Dockerfile`'s base images (`node:24-bookworm-slim`, `pgvector/pgvector:0.8.7-pg16`) are mutable tags
   # that can move between them too. Either one meant the image actually pushed to Docker Hub was
   # never, itself, the image the assertions below ran against — only one built the same way.
   #

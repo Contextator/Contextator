@@ -91,10 +91,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/contextator-entrypoint"]
 
 # ---- full runtime (the default target) ----
-# pgvector/pgvector:pg16 = official postgres:16 image (Debian bookworm) + the extension. The Node image
+# pgvector/pgvector:0.8.7-pg16 = official postgres:16 image (Debian bookworm) + the extension. The Node image
 # above is built on the same Debian release, so its node binary is copied over as-is (it only needs
 # libstdc++, which the base image already has).
-FROM pgvector/pgvector:pg16 AS full
+FROM pgvector/pgvector:0.8.7-pg16 AS full
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends tini ca-certificates; \

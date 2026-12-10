@@ -101,7 +101,7 @@ describe('Dockerfile', () => {
     expect(stages).toEqual(['build', 'slim', 'full']);
   });
 
-  const fullStageAt = dockerfile.indexOf('FROM pgvector/pgvector:pg16 AS full');
+  const fullStageAt = dockerfile.indexOf('FROM pgvector/pgvector:0.8.7-pg16 AS full');
 
   it('gives the slim stage no PostgreSQL, and tells its entrypoint so', () => {
     const slim = dockerfile.slice(dockerfile.indexOf('FROM node:24-bookworm-slim AS slim'), dockerfile.indexOf('# ---- full runtime'));
@@ -115,7 +115,7 @@ describe('Dockerfile', () => {
 
   it('keeps the embedded PostgreSQL and its first-run SQL on the full stage', () => {
     const full = dockerfile.slice(fullStageAt);
-    expect(full).toContain('FROM pgvector/pgvector:pg16');
+    expect(full).toContain('FROM pgvector/pgvector:0.8.7-pg16');
     expect(full).toContain('/docker-entrypoint-initdb.d/01-init.sql');
     expect(full).not.toContain('CONTEXTATOR_EMBEDDED_POSTGRES');
   });
@@ -329,7 +329,7 @@ describe('the contextator command in the image', () => {
 
   it('is on PATH in both image targets, running the same file the entrypoint runs', () => {
     const slim = dockerfile.slice(dockerfile.indexOf('FROM node:24-bookworm-slim AS slim'), dockerfile.indexOf('# ---- full runtime'));
-    const full = dockerfile.slice(dockerfile.indexOf('FROM pgvector/pgvector:pg16 AS full'));
+    const full = dockerfile.slice(dockerfile.indexOf('FROM pgvector/pgvector:0.8.7-pg16 AS full'));
     for (const stage of [slim, full]) {
       expect(stage).toContain('exec node /app/dist/cli.js "$@"');
       // `docker exec` and `--entrypoint contextator` skip the entrypoint, so the wrapper drops root itself.

@@ -64,7 +64,7 @@ export interface RunningPostgres {
 export const EXCHANGE_DIR = '/exchange';
 
 /**
- * Starts one `pgvector/pgvector:pg16` for the whole run. Callers get a base URL and are expected to
+ * Starts one `pgvector/pgvector:0.8.7-pg16` for the whole run. Callers get a base URL and are expected to
  * carve their own database out of it with `createTestDatabase`, which is what keeps test files from
  * being able to see one another.
  */
