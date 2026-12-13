@@ -94,7 +94,7 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/contextator-entrypoint"]
 # pgvector/pgvector:0.8.7-pg16 = official postgres:16 image (Debian bookworm) + the extension. The Node image
 # above is built on the same Debian release, so its node binary is copied over as-is (it only needs
 # libstdc++, which the base image already has).
-FROM pgvector/pgvector:0.8.7-pg16 AS full
+FROM pgvector/pgvector:1.0.0-pg16 AS full
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends tini ca-certificates; \
