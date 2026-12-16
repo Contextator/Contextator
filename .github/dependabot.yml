@@ -41,3 +41,9 @@ updates:
     groups:
       docker-minor-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # The `full` image and the integration suite stay on the pgvector 0.8 line (#120, #121). Moving an
+      # existing embedded database to 1.0 needs an extension update and a decision on the Debian base, so
+      # it is planned work, not a tag bump.
+      - dependency-name: "pgvector/pgvector"
+        update-types: ["version-update:semver-major"]
