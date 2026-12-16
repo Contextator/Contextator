@@ -20,6 +20,9 @@ could change a public contract in a minor version.
   run `tar.create` in `strict` mode, because tar 8 would otherwise pack what it finds and only warn about an entry
   missing from disk. Nothing visible changes: the archive layout, entry order, file names and the upload limits are
   as before.
+- **`unpdf` is upgraded from 2 to 3**, the library that reads PDFs. Its one breaking change is in an entry point this
+  product does not import. Text extraction, the page-count cap, the refusal of password-protected files and the title
+  taken from the document's metadata work as before.
 
 ## [1.0.0] - 2026-11-04
 
