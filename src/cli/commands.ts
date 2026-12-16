@@ -93,9 +93,7 @@ async function resolveProject(client: ApiClient, ref: string): Promise<ProjectVi
 }
 
 type WaitOutcome =
-  | { state: 'done'; run: RunView | null }
-  | { state: 'error'; run: RunView | null; error: string }
-  | { state: 'timeout'; lastIssue: string | null };
+  { state: 'done'; run: RunView | null } | { state: 'error'; run: RunView | null; error: string } | { state: 'timeout'; lastIssue: string | null };
 
 /**
  * Polls the project until its index run ends. The live job is the answer while the server remembers it;
