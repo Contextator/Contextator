@@ -28,7 +28,7 @@
 
 import { createHash } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
-import { bytesLabel, DocumentExtractionError } from './doc-types/index.js';
+import { bytesLabel, DocumentExtractionError, stripNul } from './doc-types/index.js';
 import { normalizeRelativePath } from './fs-scan.js';
 
 /** One of the documents a single source file expands into. */
@@ -881,7 +881,9 @@ export function readOpenApi(relativePath: string, bytes: Buffer, limits: SpecLim
       for (let i = 0; i < operations.length; i++) {
         let markdown: string;
         try {
-          markdown = renderOperation(operations[i], info, root);
+          // A JSON specification can spell U+0000 as an escape in any string it carries; the database
+          // stores none of them (`stripNul`).
+          markdown = stripNul(renderOperation(operations[i], info, root));
         } catch (err) {
           throw unexpected(err, relativePath);
         }
