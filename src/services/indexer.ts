@@ -482,9 +482,15 @@ export class Indexer {
 
     let scanned = false;
     const scannedHere: SourceFile[] = [];
+    const unreadableDirs: string[] = [];
     try {
       const root = await driver.docRoot();
-      for await (const f of walkMarkdown(root, { ignoreGlobs: config.IGNORE_GLOBS, extensions, allowedExtensions: allowedExtensionsFor(flavor) })) {
+      for await (const f of walkMarkdown(root, {
+        ignoreGlobs: config.IGNORE_GLOBS,
+        extensions,
+        allowedExtensions: allowedExtensionsFor(flavor),
+        onUnreadableDir: (dir) => unreadableDirs.push(dir),
+      })) {
         // Stored paths always equal on-disk paths (flavor path cleanup happens when files are written, see uploads.ts).
         const file: SourceFile = {
           relativePath: `${source.name}/${f.relativePath}`,
@@ -504,6 +510,20 @@ export class Indexer {
       const message = err instanceof Error ? err.message : String(err);
       syncError = syncError ? `${syncError}; ${message}` : message;
       log.error({ err, source: source.name }, 'source scan failed');
+    }
+
+    // A folder the server may not list is left out of the scan and said out loud, so that documents
+    // missing from the index have a reason somebody can read. The names are capped: a share can hold
+    // thousands of such folders and the note is one line in the dashboard.
+    if (unreadableDirs.length > 0) {
+      const shown = unreadableDirs
+        .slice(0, 5)
+        .map((dir) => `"${dir}"`)
+        .join(', ');
+      const more = unreadableDirs.length > 5 ? ` and ${unreadableDirs.length - 5} more` : '';
+      const summary = `${unreadableDirs.length} folder(s) skipped, permission denied: ${shown}${more}. Give the server read access to them, or exclude them with IGNORE_GLOBS.`;
+      state.note = state.note ? `${state.note}; ${summary}` : summary;
+      log.warn({ source: source.name, count: unreadableDirs.length, dirs: unreadableDirs.slice(0, 5) }, 'unreadable folders skipped during the scan');
     }
 
     // **Where each file came from, asked once the files are known and never of the remote**

@@ -10,6 +10,16 @@ could change a public contract in a minor version.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`IGNORE_GLOBS` now applies to folders, and a folder the server may not read no longer fails the source** (#97).
+  A glob was only asked of files, so the scan opened every folder whatever the setting said, and one folder it was
+  not allowed to list (a NAS `#recycle` on an SMB share, for instance) ended the run with `EACCES` and nothing
+  indexed. A folder matching a glob is now not opened at all, and an unreadable folder below the source root is
+  skipped and named in the run's note and the log. A source whose root cannot be read still fails. A glob that
+  matches a folder now excludes everything under it, as `.gitignore` does: `guides/*` used to drop only the files
+  directly in `guides` and now also drops its subfolders.
+
 ### Changed
 
 - **The `full` image is built on `pgvector/pgvector:0.8.7-pg16`** instead of the floating `pgvector/pgvector:pg16`,

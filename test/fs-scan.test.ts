@@ -91,6 +91,55 @@ describe('resolveProjectRoot + walkMarkdown', () => {
     expect([...found].sort()).toEqual(['README.md', 'guides/install.MDX']);
   });
 
+  it('does not open a folder an ignored glob matches (#97)', async () => {
+    const proj = path.join(root, 'ignored-dir');
+    await fs.mkdir(path.join(proj, '#recycle', 'deep'), { recursive: true });
+    await fs.mkdir(path.join(proj, 'sub', '#recycle'), { recursive: true });
+    await fs.writeFile(path.join(proj, 'kept.md'), '# kept');
+    await fs.writeFile(path.join(proj, '#recycle', 'deep', 'gone.md'), '# gone');
+    await fs.writeFile(path.join(proj, 'sub', '#recycle', 'gone.md'), '# gone');
+    // Unreadable as well as ignored: the glob has to keep the walk out, not only drop what it finds.
+    await fs.chmod(path.join(proj, '#recycle'), 0o000);
+    try {
+      for (const ignoreGlobs of [['**/#recycle'], ['#recycle/**', 'sub/#recycle/**']]) {
+        const found: string[] = [];
+        const unreadable: string[] = [];
+        for await (const f of walkMarkdown(proj, { ignoreGlobs, onUnreadableDir: (dir) => unreadable.push(dir) })) found.push(f.relativePath);
+        expect(found).toEqual(['kept.md']);
+        expect(unreadable).toEqual([]);
+      }
+    } finally {
+      await fs.chmod(path.join(proj, '#recycle'), 0o755);
+    }
+  });
+
+  // chmod does not take read access away on Windows, nor from root.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'skips a folder it may not list and reports it, but still fails on an unreadable root (#97)',
+    async () => {
+      const proj = path.join(root, 'unreadable-dir');
+      await fs.mkdir(path.join(proj, 'guides', 'locked'), { recursive: true });
+      await fs.writeFile(path.join(proj, 'a.md'), '# a');
+      await fs.writeFile(path.join(proj, 'guides', 'b.md'), '# b');
+      await fs.writeFile(path.join(proj, 'guides', 'locked', 'c.md'), '# c');
+      await fs.chmod(path.join(proj, 'guides', 'locked'), 0o000);
+      try {
+        const found: string[] = [];
+        const unreadable: string[] = [];
+        for await (const f of walkMarkdown(proj, { ignoreGlobs: [], onUnreadableDir: (dir) => unreadable.push(dir) })) found.push(f.relativePath);
+        expect(found).toEqual(['a.md', 'guides/b.md']);
+        expect(unreadable).toEqual(['guides/locked']);
+
+        const walkLocked = async () => {
+          for await (const _ of walkMarkdown(path.join(proj, 'guides', 'locked'))) void _;
+        };
+        await expect(walkLocked()).rejects.toMatchObject({ code: 'EACCES' });
+      } finally {
+        await fs.chmod(path.join(proj, 'guides', 'locked'), 0o755);
+      }
+    },
+  );
+
   it('keeps md and mdx as the defaults, so pptx and xlsx are opt-in per source (ADR-0115)', async () => {
     expect(DEFAULT_EXTENSIONS).toEqual(['md', 'mdx']);
     for (const ext of ['pptx', 'xlsx', 'ipynb', 'rst', 'adoc', 'asciidoc']) expect(SUPPORTED_EXTENSIONS).toContain(ext);
