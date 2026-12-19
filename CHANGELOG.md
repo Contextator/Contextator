@@ -17,7 +17,10 @@ could change a public contract in a minor version.
   `GET /api/projects/:id` return it as `scopeDescription`. The audit event records the length before and after and never
   the text. The description travels in a project export (an optional `scopeDescription` in the manifest, no
   `manifestVersion` change) and an import restores it. Migration `0032_project_scope_description` adds a nullable
-  column; nothing is backfilled. Agents do not see the description yet.
+  column; nothing is backfilled. A project's description is now part of the MCP `instructions` in both protocol
+  eras, right after the first sentence (line breaks folded to spaces); it is the operator's text and nothing else,
+  so it does not depend on the token and names no source. A project without a description is answered byte for byte
+  as before, on a project with sources too.
 
 ### Fixed
 

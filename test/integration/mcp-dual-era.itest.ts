@@ -118,6 +118,9 @@ const textOf = (result: unknown) =>
 const loggedQueries = () =>
   database.db.select().from(searchQueries).where(eq(searchQueries.projectId, handbook.id)).orderBy(asc(searchQueries.createdAt));
 
+const setScopeDescription = (scopeDescription: string | null) =>
+  database.db.update(projects).set({ scopeDescription }).where(eq(projects.id, handbook.id));
+
 const setMode = (mode: 'open' | 'token') => database.db.update(projects).set({ mcpAuth: mode }).where(eq(projects.id, handbook.id));
 
 beforeAll(async () => {
@@ -139,6 +142,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await setMode('open');
+  await setScopeDescription(null);
   await queryLog.flush();
   await database.db.delete(searchQueries);
 });
@@ -303,5 +307,65 @@ describe('the token, per request', () => {
     ]);
 
     await fetch(endpoint(), { method: 'DELETE', headers: onSession(b.token) });
+  });
+});
+
+describe('the scope description in `instructions` (ADR-0141)', () => {
+  // The seeded project has one source, named `handbook`: it must never reach `instructions`, with or without a description.
+  const SCOPE = 'Delivery runbooks.\nIncident reviews for the dispatch team.';
+  const SCOPE_FOLDED = 'Delivery runbooks. Incident reviews for the dispatch team.';
+
+  const legacyInstructions = async (token?: string): Promise<string | undefined> => {
+    const transport = new LegacyTransport(endpoint(), token ? { requestInit: { headers: bearer(token) } } : undefined);
+    const client = new LegacyClient({ name: 'dual-era-legacy', version: '0.0.0' });
+    await client.connect(transport);
+    try {
+      return client.getInstructions();
+    } finally {
+      await transport.terminateSession().catch(() => {});
+      await client.close().catch(() => {});
+    }
+  };
+
+  const modernInstructions = async (token?: string): Promise<string | undefined> => {
+    const client = await modernClient(token);
+    try {
+      return client.getInstructions();
+    } finally {
+      await client.close();
+    }
+  };
+
+  it('is told to a client of either era once the operator has written one', async () => {
+    await setScopeDescription(SCOPE);
+    for (const text of [await modernInstructions(), await legacyInstructions()]) {
+      expect(text).toContain(`describes it: ${SCOPE_FOLDED}`);
+      expect(text).not.toContain('handbook');
+    }
+  });
+
+  it('leaves both eras byte for byte as before when the description is empty, on a project with a source', async () => {
+    const baseline = [await modernInstructions(), await legacyInstructions()];
+    await setScopeDescription('   ');
+    // The column holds whitespace here on purpose: the route would have stored `null`, but a row from elsewhere may not.
+    expect([await modernInstructions(), await legacyInstructions()]).toEqual(baseline);
+    for (const text of baseline) {
+      expect(text).toBeTruthy();
+      expect(text).not.toContain('Scope, as the operator');
+      expect(text).not.toContain('handbook');
+    }
+  });
+
+  it('is the same whatever token asks, in either era', async () => {
+    await setScopeDescription(SCOPE);
+    await setMode('token');
+    const scoped = await createMcpToken(database.db, handbook.id, 'scoped reader', null, null, null, ['handbook']);
+    const plain = await createMcpToken(database.db, handbook.id, 'plain reader', null);
+    const [a, b] = [await modernInstructions(scoped.token), await modernInstructions(plain.token)];
+    expect(a).toBe(b);
+    expect(a).toContain(SCOPE_FOLDED);
+    const [c, d] = [await legacyInstructions(scoped.token), await legacyInstructions(plain.token)];
+    expect(c).toBe(d);
+    expect(c).toContain(SCOPE_FOLDED);
   });
 });
