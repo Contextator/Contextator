@@ -1,4 +1,4 @@
-import { walkMarkdown } from '../fs-scan.js';
+import { type WalkOptions, walkMarkdown } from '../fs-scan.js';
 
 /**
  * The revision token of a directory tree, for the two drivers whose content is already on local disk
@@ -31,10 +31,7 @@ import { walkMarkdown } from '../fs-scan.js';
  * Anything the three exclude cannot move the token, which is the safe direction: a token that ignored
  * them would run on a change to a file the run then skips.
  */
-export async function directoryRevision(
-  root: string,
-  opts: { ignoreGlobs: string[]; extensions?: readonly string[]; allowedExtensions?: readonly string[] },
-): Promise<string> {
+export async function directoryRevision(root: string, opts: Pick<WalkOptions, 'ignoreGlobs' | 'extensions' | 'allowedExtensions'>): Promise<string> {
   let files = 0;
   let newest = 0;
   for await (const file of walkMarkdown(root, opts)) {

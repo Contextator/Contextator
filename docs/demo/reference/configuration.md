@@ -19,7 +19,7 @@ All settings are environment variables read from `.env` (or the container enviro
 |----------|---------|---------|
 | `ALLOWED_DOC_ROOTS` | `/docs` | Comma-separated directories a project root may live in |
 | `DOCS_HOST_PATH` | `./docs` | Host folder mounted at `/docs` by docker-compose |
-| `IGNORE_GLOBS` | empty | Comma-separated globs of files to skip while indexing |
+| `IGNORE_GLOBS` | empty | Comma-separated globs of files and folders to skip while indexing |
 
 ## Embeddings
 

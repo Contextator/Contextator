@@ -111,23 +111,49 @@ export async function resolveProjectRoot(rootPath: string, allowedRoots: string[
   throw new PathNotAllowedError(`Directory is outside the allowed document roots (${allowedRoots.join(', ')}): ${rootPath}`);
 }
 
-/** Yields document files (`.md` / `.mdx` by default) under `rootReal`, skipping dotfiles, build dirs, symlinks and ignored globs. */
-export async function* walkMarkdown(
-  rootReal: string,
-  opts: { ignoreGlobs: string[]; extensions?: readonly string[]; allowedExtensions?: readonly string[] } = { ignoreGlobs: [] },
-): AsyncGenerator<ScannedFile> {
+const listDir = (dirAbs: string) => fs.readdir(dirAbs, { withFileTypes: true });
+
+export interface WalkOptions {
+  ignoreGlobs: string[];
+  extensions?: readonly string[];
+  allowedExtensions?: readonly string[];
+  /**
+   * Called once for each folder below the root that the process is not allowed to list (`EACCES` /
+   * `EPERM`), with its posix path relative to the root. The folder is left out and the walk goes on.
+   */
+  onUnreadableDir?: (relativePath: string) => void;
+}
+
+/**
+ * Yields document files (`.md` / `.mdx` by default) under `rootReal`, skipping dotfiles, build dirs, symlinks and ignored globs.
+ *
+ * **An ignored glob is asked of a folder before the folder is opened**, so `IGNORE_GLOBS` can keep the
+ * walk out of a tree and not only drop the files found in it. **A folder below the root that cannot be
+ * listed is skipped** and reported through `onUnreadableDir`: a share is somebody else's directory, and
+ * one `#recycle` the server may not read is no reason to index nothing of what it may. The root itself
+ * still throws, because a source whose root cannot be read has not been scanned at all.
+ */
+export async function* walkMarkdown(rootReal: string, opts: WalkOptions = { ignoreGlobs: [] }): AsyncGenerator<ScannedFile> {
   const isIgnored: (p: string) => boolean = opts.ignoreGlobs.length ? picomatch(opts.ignoreGlobs, { dot: true }) : () => false;
   const matchesExt = opts.extensions ? extensionMatcher(opts.extensions, opts.allowedExtensions) : MARKDOWN_EXT;
 
   async function* walk(dirAbs: string, relParts: string[]): AsyncGenerator<ScannedFile> {
-    const entries = await fs.readdir(dirAbs, { withFileTypes: true });
+    let entries: Awaited<ReturnType<typeof listDir>>;
+    try {
+      entries = await listDir(dirAbs);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (relParts.length === 0 || (code !== 'EACCES' && code !== 'EPERM')) throw err;
+      opts.onUnreadableDir?.(relParts.join('/'));
+      return;
+    }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
       const abs = path.join(dirAbs, entry.name);
       const rel = [...relParts, entry.name];
       if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name)) continue;
+        if (SKIP_DIRS.has(entry.name) || isIgnored(rel.join('/'))) continue;
         yield* walk(abs, rel);
         continue;
       }
