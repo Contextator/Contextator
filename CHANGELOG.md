@@ -10,6 +10,15 @@ could change a public contract in a minor version.
 
 ## [Unreleased]
 
+### Added
+
+- **A project can describe what it holds** (#110, ADR-0141). `PATCH /api/projects/:id/scope-description` (a manager's)
+  sets one paragraph of at most 2000 characters, or clears it with `null`; `GET /api/projects` and
+  `GET /api/projects/:id` return it as `scopeDescription`. The audit event records the length before and after and never
+  the text. The description travels in a project export (an optional `scopeDescription` in the manifest, no
+  `manifestVersion` change) and an import restores it. Migration `0032_project_scope_description` adds a nullable
+  column; nothing is backfilled. Agents do not see the description yet.
+
 ### Fixed
 
 - **A file whose text carries NUL characters no longer fails the whole index run** (#111). PostgreSQL does not store

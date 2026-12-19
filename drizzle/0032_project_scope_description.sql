@@ -1,0 +1,1 @@
+ALTER TABLE "projects" ADD COLUMN "scope_description" text;

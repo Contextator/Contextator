@@ -126,5 +126,9 @@
   {
     "tag": "0031_oidc_group_mappings",
     "sha256": "227acf1b1cbf34eb7d0c9c330efe14b6e8c6bfd7fb72527bad9ec20bd51b0bb7"
+  },
+  {
+    "tag": "0032_project_scope_description",
+    "sha256": "0b497f3728e4b9a0acd6c66780d72b30f5ad39aba64d1a7627a22447202d256f"
   }
 ]

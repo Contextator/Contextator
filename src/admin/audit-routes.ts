@@ -184,6 +184,14 @@ const floorChange = (detail: AuditDetail): string => {
 /** The keys `floorChange` said — all or none, so a half-readable pair is shown as it is rather than half-hidden. */
 const floorConsumed = (detail: AuditDetail): readonly string[] => (floorChange(detail) === '' ? [] : ['floorFrom', 'floorTo']);
 
+/**
+ * `' from 0 to 120 characters'` when both lengths are readable counts, `''` otherwise
+ * ([ADR-0141](../../.ssot/ADR.md#adr-0141)): the scope description's text is never in the row, only how long it was.
+ */
+const scopeLengthChange = (detail: AuditDetail): string =>
+  typeof detail.lengthFrom === 'number' && typeof detail.lengthTo === 'number' ? ` from ${detail.lengthFrom} to ${detail.lengthTo} characters` : '';
+const scopeLengthConsumed = (detail: AuditDetail): readonly string[] => (scopeLengthChange(detail) === '' ? [] : ['lengthFrom', 'lengthTo']);
+
 const PHRASES: Readonly<Record<string, Phrase>> = {
   // Projects
   'POST /api/projects': { verb: 'created a project', target: 'project' },
@@ -254,6 +262,13 @@ const PHRASES: Readonly<Record<string, Phrase>> = {
     verb: (detail) => `changed the relevance floor${floorChange(detail)}`,
     prep: 'of',
     consumes: floorConsumed,
+  },
+  // The description is typed text and stays out of the row; the route records its length before and after
+  // (`req.auditDetail`, a count the server computed). An event with neither key keeps the plain sentence.
+  'PATCH /api/projects/:id/scope-description': {
+    verb: (detail) => `changed the scope description${scopeLengthChange(detail)}`,
+    prep: 'of',
+    consumes: scopeLengthConsumed,
   },
   'PATCH /api/projects/:id/quotas': { verb: 'changed the quotas', prep: 'of' },
   'POST /api/projects/:id/score-floor/suggestions': { verb: 'asked for a relevance floor suggestion', prep: 'for' },

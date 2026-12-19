@@ -180,6 +180,14 @@ export const projects = pgTable(
     maxDocuments: integer('max_documents'),
     maxChunks: integer('max_chunks'),
     maxUploadBytes: bigint('max_upload_bytes', { mode: 'number' }),
+    /**
+     * What this project holds, in the operator's own words ([ADR-0141](../../.ssot/ADR.md#adr-0141)): one
+     * paragraph an agent is told about the endpoint it connected to. `null` is the default and means
+     * "nothing written", so a project nobody has touched behaves as it did before the column existed.
+     * The 2000-character ceiling is the route's and the manifest's (zod), not a CHECK: a limit that may
+     * move in a minor must not need a migration. Typed text — it never enters an audit row, only its length does.
+     */
+    scopeDescription: text('scope_description'),
   },
   (t) => [
     check('projects_max_documents_check', sql`${t.maxDocuments} is null or ${t.maxDocuments} >= 0`),
