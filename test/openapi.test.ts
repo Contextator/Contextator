@@ -242,6 +242,22 @@ describe('cycles and depth', () => {
   });
 });
 
+describe('what the database cannot store', () => {
+  // #111. JSON may spell U+0000 as an escape in any string, and PostgreSQL refuses it in a `text` column.
+  it('renders no NUL character out of a specification that carries one', () => {
+    const spec = {
+      openapi: '3.0.3',
+      info: { title: 'Pets\u0000', version: '1.0.0' },
+      paths: { '/pets': { get: { summary: 'List\u0000 pets', description: 'Every pet\u0000.', responses: { '200': { description: 'ok\u0000' } } } } },
+    };
+    const documents = expandOpenApi('api/pets.json', Buffer.from(JSON.stringify(spec), 'utf8'));
+    expect(documents).toHaveLength(1);
+    expect(documents[0].markdown).toContain('List pets');
+    expect(documents[0].markdown).not.toContain('\u0000');
+    expect(documents[0].relativePath).not.toContain('\u0000');
+  });
+});
+
 describe('reading is eager, rendering is not', () => {
   /**
    * **Every derived path is decided before any document is rendered, and rendering happens one at a

@@ -117,6 +117,20 @@ export function withTitle(markdown: string, title: string): string {
   return heading ? (body ? `# ${heading}\n\n${body}` : `# ${heading}`) : body;
 }
 
+/**
+ * Removes the one character PostgreSQL will not store in a `text` column.
+ *
+ * U+0000 is valid UTF-8, so nothing upstream objects to it, and the database then refuses the whole
+ * statement (`invalid byte sequence for encoding "UTF8": 0x00`). That is not a `DocumentExtractionError`,
+ * so it failed the run rather than the file, on every run, for as long as the file stayed in the source
+ * (#111). Scanner drivers pad a PDF's `Title` with it, a UTF-16 title read as bytes carries one between
+ * every two letters, and a text file can simply contain it. It carries no meaning in any of those, so it
+ * is dropped and the file is indexed. Every other character is left alone: the database takes them.
+ */
+export function stripNul(text: string): string {
+  return text.includes('\u0000') ? text.replaceAll('\u0000', '') : text;
+}
+
 const text: DocumentExtractor = async (bytes) => bytes.toString('utf8');
 
 /**
@@ -275,7 +289,9 @@ export async function extractDocument(relativePath: string, bytes: Buffer, limit
 
   let markdown: string;
   try {
-    markdown = await extractor(bytes, relativePath, limits);
+    // Here, and not in each extractor: the title, the chunks and the stored content are all derived from
+    // this one string, so this is the single place that covers the three of them for every type.
+    markdown = stripNul(await extractor(bytes, relativePath, limits));
   } catch (err) {
     if (err instanceof DocumentExtractionError) throw err;
     const message = err instanceof Error ? err.message : String(err);

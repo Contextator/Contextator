@@ -13,6 +13,7 @@ import {
   extensionOf,
   extractDocument,
   readFailure,
+  stripNul,
   titleFromPath,
   withTitle,
 } from '../src/services/doc-types/index.js';
@@ -206,6 +207,26 @@ describe('the document type registry', () => {
   it('leaves Markdown exactly as it was, byte for byte', async () => {
     const source = '---\ntitle: Kept\n---\n\n# Kept\n\n﻿text with a bom in the middle\n';
     expect(await extract('notes.md', Buffer.from(source, 'utf8'))).toBe(source);
+  });
+
+  // #111. PostgreSQL refuses U+0000 in a `text` column, and that refusal is a failed run, not a refused
+  // file — so one such file stopped its whole project from indexing, on every run.
+  it('drops the NUL characters the database cannot store, from the title and the body alike', async () => {
+    const nul = String.fromCharCode(0);
+    const markdown = await extract('scans/eori.md', Buffer.from(`# S${nul.repeat(6)}\n\nA line${nul} of text.\n`, 'utf8'));
+    expect(markdown).toBe('# S\n\nA line of text.\n');
+
+    const { title, chunks } = chunkMarkdown(markdown, 'scans/eori.md', { maxTokens: 200, overlapTokens: 0 });
+    expect(title).toBe('S');
+    expect(chunks.length).toBeGreaterThan(0);
+    for (const chunk of chunks) expect(`${chunk.content}${chunk.headingPath}`).not.toContain(nul);
+
+    // The path a PDF's padded `Title` takes: a title the format declares, promoted to the heading.
+    const page = `<html><head><title>Handbook${nul}${nul}</title></head><body><p>Body${nul} text.</p></body></html>`;
+    expect(await extract('handbook.html', Buffer.from(page, 'utf8'))).not.toContain(nul);
+
+    expect(stripNul(`F${nul}G${nul}H`)).toBe('FGH');
+    expect(stripNul('tab\tand\nnewline stay')).toBe('tab\tand\nnewline stay');
   });
 
   it('names a document the format knows nothing about after its file', () => {

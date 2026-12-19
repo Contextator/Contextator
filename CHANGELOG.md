@@ -12,6 +12,11 @@ could change a public contract in a minor version.
 
 ### Fixed
 
+- **A file whose text carries NUL characters no longer fails the whole index run** (#111). PostgreSQL does not store
+  U+0000 in a text column, so one PDF whose `Title` a scanner driver had padded with it, or one text file containing
+  it, ended the run with `invalid byte sequence for encoding "UTF8": 0x00`, and every later run stopped at the same
+  file. The character is now removed from what a file converts to (its title, its chunks and its stored content,
+  for every file type and for OpenAPI specifications) and the file is indexed.
 - **`IGNORE_GLOBS` now applies to folders, and a folder the server may not read no longer fails the source** (#97).
   A glob was only asked of files, so the scan opened every folder whatever the setting said, and one folder it was
   not allowed to list (a NAS `#recycle` on an SMB share, for instance) ended the run with `EACCES` and nothing
