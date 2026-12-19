@@ -3,6 +3,7 @@
 Self-hosted MCP server that turns your documentation into one semantically searchable endpoint per project.
 
 [![Designed & Maintained with Tan](https://muhammetsafak.com/badges/designed-maintained-with-tan.svg)](https://muhammetsafak.com/tan/)
+[![Contextator/Contextator MCP server](https://glama.ai/mcp/servers/Contextator/Contextator/badges/score.svg)](https://glama.ai/mcp/servers/Contextator/Contextator)
 
 Give a project its document sources — mounted folders, git repositories, uploaded archives, a Notion
 workspace, a Confluence Cloud site or Data Center instance, a published documentation site — and it becomes
