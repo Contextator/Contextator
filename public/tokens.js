@@ -181,8 +181,8 @@ function tokenRow(t) {
 function askRevoke(t) {
   state.confirmDeleteApiToken = t.id;
   emit('render');
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => {
+  clearTimeout(state.confirmTimers.apiToken);
+  state.confirmTimers.apiToken = setTimeout(() => {
     if (state.confirmDeleteApiToken === t.id) {
       state.confirmDeleteApiToken = null;
       emit('render');
@@ -220,8 +220,8 @@ async function linkOidc() {
 function askUnlinkOidc() {
   state.confirmUnlinkOidc = true;
   emit('render');
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => {
+  clearTimeout(state.confirmTimers.unlinkOidc);
+  state.confirmTimers.unlinkOidc = setTimeout(() => {
     if (state.confirmUnlinkOidc) {
       state.confirmUnlinkOidc = false;
       emit('render');

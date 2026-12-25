@@ -21,7 +21,7 @@
 // As with search.js, everything transient lives in state.queries: app.js rebuilds #detail on every
 // poll, and a tab or a window length held in the DOM would vanish while somebody was reading it.
 
-import { ApiError, api, el, emit, fmt, relativeTime, state, toast } from './core.js';
+import { ApiError, api, disarmButton, el, emit, fmt, relativeTime, state, toast } from './core.js';
 import { renderFloorSuggestions, suggestionsReadKey } from './floor-suggestions.js';
 
 const WINDOWS = [
@@ -639,6 +639,7 @@ function foot(project, data, mayManage) {
     el('button', {
       type: 'button',
       class: `danger small${q.confirmPurge ? ' confirm' : ''}`,
+      'data-confirm': q.confirmPurge ? 'purge' : null,
       text: q.confirmPurge ? 'Confirm — delete every row' : 'Clear the log',
       onclick: () => (q.confirmPurge ? void purge(project) : askPurge()),
     }),
@@ -792,9 +793,10 @@ function samples(title, rows) {
 function askPurge() {
   state.queries.confirmPurge = true;
   emit('render');
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => {
+  clearTimeout(state.confirmTimers.purge);
+  state.confirmTimers.purge = setTimeout(() => {
     state.queries.confirmPurge = false;
+    disarmButton('purge', 'Clear the log');
     emit('render');
   }, 4000);
 }

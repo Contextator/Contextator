@@ -110,6 +110,10 @@ const PROJECT_ROUTE_OVERRIDES: ReadonlyArray<{ method: string; url: string; need
   // A project's own relevance floor. What an agent is told "no good match" instead of an answer is the
   // same class of decision as whether its questions are recorded — not a day-to-day editorial change.
   { method: 'PATCH', url: '/api/projects/:id/score-floor', need: 'manager' },
+  // What a project says it holds, told to every agent that connects ([ADR-0141](../../.ssot/ADR.md#adr-0141)). It
+  // is read back into the MCP `instructions` of the endpoint, so it is the `mcp-auth` class of decision: what
+  // this project presents itself as is not a day-to-day editorial change. Reading it is the `GET` default's.
+  { method: 'PATCH', url: '/api/projects/:id/scope-description', need: 'manager' },
   // A project's quotas ([ADR-0117](../../.ssot/ADR.md#adr-0117)). `manager` is held only by an instance
   // `admin`, `root` or `ADMIN_TOKEN`; memberships stop at `editor`. A limit spends the operator's disk and
   // database, so the people using the project do not set it. Reading them is the default `viewer`.

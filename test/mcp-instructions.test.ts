@@ -77,4 +77,53 @@ describe('buildInstructions', () => {
     expect(text).not.toMatch(/searches across languages/i);
     expect(text).not.toMatch(/can search (in )?(multiple|several|different|any) languages/i);
   });
+
+  describe('the scope description ([ADR-0141](../.ssot/ADR.md#adr-0141))', () => {
+    const FIRST = 'Documentation server for the "handbook" project (12 documents, 340 indexed chunks).';
+    const SECOND = 'Use search_docs for semantic search:';
+    const described = (scopeDescription: string | null | undefined) => ({ ...project, scopeDescription }) as ProjectRow;
+
+    it.each([null, undefined, '', '   ', '\n\t \r\n'])('leaves the text exactly as it was when the description is %j', (scopeDescription) => {
+      for (const structuredOutput of [false, true]) {
+        expect(buildInstructions(described(scopeDescription), structuredOutput)).toBe(buildInstructions(project, structuredOutput));
+      }
+      // Pinned to the sentences themselves too, so a drift in both sides at once is still caught.
+      const text = buildInstructions(described(scopeDescription));
+      expect(text.startsWith(`${FIRST} ${SECOND}`)).toBe(true);
+      expect(text).not.toContain('Scope, as the operator');
+    });
+
+    it('shows a description after the first sentence and before the tool guidance', () => {
+      const text = buildInstructions(described('Release notes and runbooks of the billing team.'));
+      expect(
+        text.startsWith(`${FIRST} Scope, as the operator of this project describes it: Release notes and runbooks of the billing team. ${SECOND}`),
+      ).toBe(true);
+    });
+
+    it('shows it with structured output on as well', () => {
+      expect(buildInstructions(described('Billing runbooks.'), true)).toContain('Billing runbooks.');
+    });
+
+    it('folds line breaks and runs of whitespace into single spaces and trims the ends', () => {
+      const text = buildInstructions(described('  Billing runbooks.\n\nIncident reviews,\r\n   postmortems.\t '));
+      expect(text).toContain('describes it: Billing runbooks. Incident reviews, postmortems. ');
+      expect(text).not.toMatch(/[\r\n\t]/);
+      expect(text).not.toContain('  ');
+    });
+
+    it('ends the sentence when the operator did not, and leaves existing punctuation alone', () => {
+      expect(buildInstructions(described('Billing runbooks'))).toContain(`describes it: Billing runbooks. ${SECOND}`);
+      expect(buildInstructions(described('Is this the billing team?'))).toContain(`describes it: Is this the billing team? ${SECOND}`);
+      // A closing quote or bracket after the punctuation is part of the ending, not a reason for a second full stop.
+      expect(buildInstructions(described('Runbooks of the billing team (see wiki.)'))).toContain(`wiki.) ${SECOND}`);
+      expect(buildInstructions(described('A project called "Ops."'))).toContain(`"Ops." ${SECOND}`);
+      expect(buildInstructions(described('Runbooks (see wiki)'))).toContain(`(see wiki). ${SECOND}`);
+    });
+
+    it('does not put the description inside the document fence, and adds nothing but its own sentence', () => {
+      const without = buildInstructions(project);
+      const text = buildInstructions(described('Billing runbooks.'));
+      expect(text.replace(' Scope, as the operator of this project describes it: Billing runbooks.', '')).toBe(without);
+    });
+  });
 });

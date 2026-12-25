@@ -187,7 +187,9 @@ describe('MCP access: New token, Networks and Revoke are for those who can edit;
   }
 
   it('offers the other access modes to an admin only', () => {
-    const modes = (role: Role) => actionLabels(renderMcpAccess(signIn(role))).filter((l) => l !== 'New token' && l !== 'Networks' && l !== 'Revoke');
+    // `Save` is the scope description's (a manager's, test/mcp-scope-panel.test.ts), not an access mode.
+    const modes = (role: Role) =>
+      actionLabels(renderMcpAccess(signIn(role))).filter((l) => l !== 'New token' && l !== 'Networks' && l !== 'Revoke' && l !== 'Save');
     expect(modes('admin').length).toBeGreaterThan(0);
     for (const role of ['viewer', 'editor', 'manager'] as const) expect(modes(role)).toEqual([]);
   });

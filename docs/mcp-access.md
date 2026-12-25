@@ -110,6 +110,49 @@ that asks the user before a writing tool reads. A client that does ask will make
   ranking above them; an agent's note is shown as plain text.
 - Metrics: `contextator_mcp_gap_reports_total{outcome}`, `outcome` being `accepted`, `limited`, `disabled` or `failed`.
 
+## Telling agents what a project holds
+
+Every project endpoint offers the same tools, so an agent connected to several of them needs to be told which one
+covers what. **Scope description** is where you say it: a box under **MCP access** on the project page, one paragraph
+of your own, at most 2,000 characters. Say what the documents cover and what they leave out:
+
+> Billing service: invoicing, payment providers and the public billing API. Not covered: the mobile apps and the
+> internal runbooks.
+
+Writing it takes `root`, `admin` or `ADMIN_TOKEN`; everyone else who can open the project reads it. The same field is
+set through the admin API:
+
+```bash
+curl -X PATCH http://localhost:3444/api/projects/<project-id>/scope-description \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"scopeDescription": "Billing service: invoicing, payment providers and the public billing API."}'
+```
+
+It answers `{ "scopeDescription": … }` with the text as stored, trimmed. `null` or a string of only whitespace clears
+it. More than 2,000 characters after trimming, any other key or a value of another type is `400`; an unknown project
+is `404`. The change is audited with the character count before and after, never the text. A project export carries the
+description.
+
+What a client is told:
+
+| Where | What it holds | Who gets it |
+|-------|---------------|-------------|
+| The server's `instructions` | Of the project's scope, your description only: it follows the first sentence, with line breaks folded into spaces | Clients of both protocol eras |
+| The project's skill | Your description, the list of sources with their indexed versions, and a guide to the tools | 2026-07-28 clients only |
+
+- **Everyone who reaches the endpoint reads the whole description**, whatever sources their token is bound to, and on
+  an **open** project that is anyone who can reach the URL. Put nothing in it that the narrowest of those readers
+  should not see: no secrets, and no names of sources you hide from some tokens.
+- **The source list is the token's own.** `instructions` names no source; the skill lists only what the credential may
+  read ([below](#binding-a-static-token-to-some-of-a-projects-sources)).
+- **An empty description adds nothing to `instructions`.** The skill is still served, with the sources and the guide.
+- **An edit does not reach every client at once.** A legacy session keeps the `instructions` it was opened with and
+  sees the change when it connects again. A 2026-07-28 client that has already read the skill file may keep that copy
+  for up to an hour, and on an **open** project so may a shared cache.
+
+What the skill looks like to an agent is in [Connecting AI clients](connecting-ai-clients.md#what-a-client-is-told-about-a-project).
+
 ## Limiting how much a client may ask for
 
 Three optional limits sit in front of the tools, all counted per minute in a fixed one-minute window kept in the
@@ -181,15 +224,17 @@ event's `detail`.
 **A source outside the scope does not exist for the token.** Nothing of it is found: not a path, a title or a passage
 in `search_docs`; not a file in `read_document` (by its path or by a path suffix, and a match outside the scope does not
 make a suffix ambiguous); not a document, a source, a version or a total in `list_topics`; not an added, changed or
-**removed** row in `whats_new`; not an entry in `resources/list` or a body in `resources/read`. The filter is in the
+**removed** row in `whats_new`; not an entry in `resources/list` or a body in `resources/read`; not a source or a
+version in the project's skill. The filter is in the
 SQL, ahead of ranking, paging and counting, so a page, a cursor and a total are the scope's own. A source name outside
 the scope is answered as an unknown source, and the answer lists only the names inside it. A path or a resource outside
 it is the answer for one that does not exist. The 404 and 401 rules of the endpoint are unchanged.
 
 | Surface | Scope applied |
 |---------|:-------------:|
-| `search_docs`, `read_document`, `list_topics`, `whats_new`, `resources/list`, `resources/read` | yes |
-| `resources/templates/list`, prompts, `report_gap`, `initialize`, `tools/list` | no: none reads a document, a path or a source name |
+| `search_docs`, `read_document`, `list_topics`, `whats_new`, `resources/list`, `resources/read` (the skill file included) | yes |
+| `skills/list`, `skills/get` (2026-07-28 only) | yes: the skill's source list, versions and digest are the scope's own |
+| `resources/templates/list`, prompts, `report_gap`, `initialize`, `server/discover`, `tools/list` | no: none reads a document, a path or a source name |
 | Dashboard search, the project export, the query-log panel | not reachable with a `ctxm_` token (`401`) |
 
 What to know before relying on it:

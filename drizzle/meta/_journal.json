@@ -225,6 +225,13 @@
       "when": 1793213815155,
       "tag": "0031_oidc_group_mappings",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797702926859,
+      "tag": "0032_project_scope_description",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,29 @@
+{
+  "extensions": {
+    "io.modelcontextprotocol/skills": {}
+  },
+  "resourceTemplates": [
+    {
+      "mimeType": "text/markdown",
+      "name": "document",
+      "uriTemplate": "contextator://fixture_project/{+path}"
+    },
+    {
+      "name": "io.modelcontextprotocol/skills",
+      "uriTemplate": "skill://{+path}"
+    }
+  ],
+  "skills": [
+    {
+      "frontmatterKeys": ["description", "name"],
+      "resources": [
+        {
+          "digest": "sha256:<hex>",
+          "size": "number",
+          "uri": "skill://fixture-project/SKILL.md"
+        }
+      ],
+      "uri": "skill://fixture-project/SKILL.md"
+    }
+  ]
+}

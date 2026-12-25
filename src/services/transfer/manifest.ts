@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SCOPE_DESCRIPTION_MAX } from '../projects.js';
 import { QUOTA_BYTES_MAX, QUOTA_ROW_COUNT_MAX } from '../quotas.js';
 
 /**
@@ -125,6 +126,13 @@ export const Manifest = z.object({
     maxDocuments: z.number().int().min(0).max(QUOTA_ROW_COUNT_MAX).nullable().optional(),
     maxChunks: z.number().int().min(0).max(QUOTA_ROW_COUNT_MAX).nullable().optional(),
     maxUploadBytes: z.number().int().min(0).max(QUOTA_BYTES_MAX).nullable().optional(),
+    /**
+     * What the project says it holds ([ADR-0141](../../../.ssot/ADR.md#adr-0141)): operator-written text about
+     * this project, so it travels with it. Optional, and `manifestVersion` did not move, for the reason given on
+     * `mcpAuth`: an export taken before the column existed reads as "nothing written", and an older importer
+     * ignores the key.
+     */
+    scopeDescription: z.string().trim().max(SCOPE_DESCRIPTION_MAX).nullable().optional(),
     lastIndexedAt: z.string().nullable(),
   }),
   counts: z.object({

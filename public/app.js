@@ -10,6 +10,7 @@ import {
   clearLegacyToken,
   closeDialog,
   copyText,
+  disarmButton,
   el,
   fmt,
   formatBytes,
@@ -27,7 +28,7 @@ import {
 } from './core.js';
 import { captureAuditFocus, loadAudit, renderAuditView } from './audit.js';
 import { canCreateProject, canDeleteProject, canEdit, initAuthUi, loadMe, renderUserMenu } from './auth.js';
-import { authHeaderFor, authModeBadge, initMcpUi, loadMcpTokens, renderMcpAccess, showMcpSecret } from './mcp.js';
+import { authHeaderFor, authModeBadge, initMcpUi, isEditingScope, loadMcpTokens, renderMcpAccess, showMcpSecret } from './mcp.js';
 import { initMembersUi, loadMembers, renderMembers } from './members.js';
 import {
   announceNotionOAuthOutcome,
@@ -564,12 +565,36 @@ function renderList() {
   }
 }
 
+/** A render of #detail was skipped because the scope description box was in use. */
+let detailHeld = false;
+
+/**
+ * Draws what was held back, once the box has been left. Focus that has already moved to another control of
+ * the panel (Tab, or a click) is carried over to that control's new node.
+ */
+function drawHeldDetail() {
+  const active = document.activeElement;
+  // Replacing a select would close its list under the pointer; the next poll draws instead.
+  if (!detailHeld || active?.tagName === 'SELECT') return;
+  const main = $('#detail');
+  const keyOf = (node) => `${node.tagName} ${node.getAttribute('aria-label') ?? node.id} ${node.textContent}`;
+  const twins = (key) => [...main.querySelectorAll('button, a[href], input, textarea')].filter((node) => keyOf(node) === key);
+  const key = main.contains(active) ? keyOf(active) : null;
+  const nth = key ? twins(key).indexOf(active) : -1;
+  renderDetail();
+  if (key) twins(key)[nth]?.focus({ preventScroll: true });
+}
+
 function renderDetail() {
   const main = $('#detail');
   // Before the wipe, not after: emptying #detail takes the search box's focus with it, and nothing
   // downstream can then tell whether the operator was typing. search.js restores what this records.
   captureSearchFocus();
   captureAuditFocus();
+  // While the scope description box is in use nothing here is replaced (ADR-0141): Ctrl+Z and IME input
+  // die with the textarea. Polls go on fetching, and drawHeldDetail() catches the screen up.
+  detailHeld = isEditingScope();
+  if (detailHeld) return;
   main.replaceChildren();
 
   if (state.view === 'users') {
@@ -612,7 +637,6 @@ function renderDetail() {
   const status = displayStatus(p);
   const busy = isActive(p);
   const job = p.job;
-  const confirming = state.confirmDelete === p.id;
   const mayEdit = canEdit(p);
   const readOnly = mayEdit ? undefined : 'Your role on this project is viewer — re-indexing is done by an editor';
   // `embeddingModel` on a project is the provider-qualified id (e.g. `local:<model>:fp32`), compared with health's `id`.
@@ -647,18 +671,7 @@ function renderDetail() {
           onclick: () => reindex(p, true),
           text: 'Force re-index',
         }),
-        canDeleteProject()
-          ? el(
-              'button',
-              {
-                type: 'button',
-                class: `danger${confirming ? ' confirm' : ''}`,
-                disabled: busy,
-                onclick: () => (confirming ? remove(p) : askDelete(p)),
-              },
-              confirming ? ['Confirm delete'] : [icon('trash'), 'Delete'],
-            )
-          : null,
+        canDeleteProject() ? projectDeleteButton(p, busy) : null,
       ]),
     ]),
   );
@@ -904,7 +917,6 @@ function renderSources(project, busy) {
   const sources = state.sourcesFor === project.id ? state.sources : [];
   const mayEdit = canEdit(project);
   const rows = sources.map((s) => {
-    const confirming = state.confirmDeleteSource === s.id;
     const failed = s.status === 'error';
     // A source can carry a complaint without having failed: since ADR-0056 a file the indexer could
     // not convert — a scanned PDF, a file over the conversion limit — writes its reason here while the
@@ -937,15 +949,7 @@ function renderSources(project, busy) {
         text: mayEdit ? (s.type === 'upload' ? 'Files' : 'Edit') : 'View',
         onclick: () => openSourceDialog(project, s),
       }),
-      mayEdit
-        ? el('button', {
-            type: 'button',
-            class: `danger small${confirming ? ' confirm' : ''}`,
-            disabled: busy,
-            text: confirming ? 'Confirm' : 'Delete',
-            onclick: () => (confirming ? removeSource(project, s) : askDeleteSource(s)),
-          })
-        : null,
+      mayEdit ? sourceDeleteButton(project, s, busy) : null,
     ];
     return el('div', { class: 'source-row' }, [
       el('span', { class: `source-glyph ${failed ? 'error' : warned ? 'warn' : s.type}`, text: SOURCE_GLYPH[s.type] ?? '?' }),
@@ -1116,13 +1120,40 @@ async function reindex(project, force) {
   }
 }
 
+// Both two-step Deletes draw "armed" from state and are judged by the state again on the click: while #detail
+// is held (ADR-0141) a button on screen can outlive its confirmation, or stay enabled for a project that has
+// since started indexing.
+
+function projectDeleteButton(project, busy) {
+  const confirming = state.confirmDelete === project.id;
+  return el(
+    'button',
+    {
+      type: 'button',
+      class: `danger${confirming ? ' confirm' : ''}`,
+      'data-confirm': confirming ? 'project' : null,
+      disabled: busy,
+      onclick: () => clickDelete(project),
+    },
+    confirming ? ['Confirm delete'] : [icon('trash'), 'Delete'],
+  );
+}
+
+function clickDelete(project) {
+  const current = state.projects.find((p) => p.id === project.id);
+  if (!current || isActive(current)) renderDetail();
+  else if (state.confirmDelete === project.id) void remove(project);
+  else askDelete(project);
+}
+
 function askDelete(project) {
   state.confirmDelete = project.id;
   renderDetail();
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => {
+  clearTimeout(state.confirmTimers.project);
+  state.confirmTimers.project = setTimeout(() => {
     if (state.confirmDelete === project.id) {
       state.confirmDelete = null;
+      disarmButton('project', icon('trash'), 'Delete');
       renderDetail();
     }
   }, 6000);
@@ -1204,13 +1235,33 @@ createForm.addEventListener('submit', async (event) => {
 
 // ---------- source actions ----------
 
+function sourceDeleteButton(project, source, busy) {
+  const confirming = state.confirmDeleteSource === source.id;
+  return el('button', {
+    type: 'button',
+    class: `danger small${confirming ? ' confirm' : ''}`,
+    'data-confirm': confirming ? 'source' : null,
+    disabled: busy,
+    text: confirming ? 'Confirm' : 'Delete',
+    onclick: () => clickDeleteSource(project, source),
+  });
+}
+
+function clickDeleteSource(project, source) {
+  const current = state.projects.find((p) => p.id === project.id);
+  if (!current || isActive(current)) renderDetail();
+  else if (state.confirmDeleteSource === source.id) void removeSource(project, source);
+  else askDeleteSource(source);
+}
+
 function askDeleteSource(source) {
   state.confirmDeleteSource = source.id;
   renderDetail();
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => {
+  clearTimeout(state.confirmTimers.source);
+  state.confirmTimers.source = setTimeout(() => {
     if (state.confirmDeleteSource === source.id) {
       state.confirmDeleteSource = null;
+      disarmButton('source', 'Delete');
       renderDetail();
     }
   }, 6000);
@@ -2222,6 +2273,7 @@ window.addEventListener('hashchange', applyHash);
 // A feature module changed something the dashboard shows; it cannot import refresh() back (cycle).
 onBus('refresh', () => void refresh());
 onBus('render', () => renderAll());
+onBus('scope-released', drawHeldDetail);
 
 // The footer's version arrives with the first health poll; the year does not have to wait for it.
 $('#footer-year').textContent = String(new Date().getFullYear());

@@ -230,6 +230,17 @@
           "queryLogEnabled": {
             "type": "boolean"
           },
+          "scopeDescription": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scoreFloor": {
             "anyOf": [
               {

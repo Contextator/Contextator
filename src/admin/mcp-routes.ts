@@ -12,6 +12,7 @@ import {
   updateMcpTokenNetworks,
   type McpTokenView,
 } from '../services/auth/mcp-tokens.js';
+import { NotFoundError, SCOPE_DESCRIPTION_MAX, setProjectScopeDescription } from '../services/projects.js';
 import { parseAllowedCidrs } from '../services/token-networks.js';
 import type { AuditDetail } from '../auth/policy.js';
 
@@ -140,5 +141,24 @@ export const mcpRoutes: FastifyPluginAsync<{ ctx: AppContext }> = async (app, { 
     // so it closes for the same reason.
     if (mode !== 'open') await sessions.closeForProject(id);
     return { mcpAuth };
+  });
+
+  /**
+   * What this project says it holds ([ADR-0141](../../.ssot/ADR.md#adr-0141)), told to agents in the endpoint's
+   * `instructions`. `null` (or only whitespace) clears it. `manager`, by its row in `PROJECT_ROUTE_OVERRIDES`.
+   *
+   * The audit event carries the length before and after and never the text, which is typed and free: both
+   * are computed here from the row the transaction locked, not read from the body (ADR-0121's pattern).
+   */
+  app.patch('/api/projects/:id/scope-description', async (req) => {
+    const { id } = ProjectParams.parse(req.params);
+    const { scopeDescription } = z
+      .object({ scopeDescription: z.string().trim().max(SCOPE_DESCRIPTION_MAX).nullable() })
+      .strict()
+      .parse(req.body);
+    const row = await setProjectScopeDescription(db, id, scopeDescription);
+    if (!row) throw new NotFoundError('Project not found');
+    req.auditDetail = { lengthFrom: row.previousLength, lengthTo: row.scopeDescription?.length ?? 0 };
+    return { scopeDescription: row.scopeDescription };
   });
 };

@@ -78,6 +78,55 @@ export async function setProjectScoreFloor(
   });
 }
 
+/** The longest scope description a project takes, in characters ([ADR-0141](../../.ssot/ADR.md#adr-0141)). */
+export const SCOPE_DESCRIPTION_MAX = 2000;
+
+/**
+ * The form a scope description is stored in: trimmed, and `null` when nothing but whitespace is left
+ * ([ADR-0141](../../.ssot/ADR.md#adr-0141)). The route and a project import both go through it, so a row never
+ * holds `"   "` or padding whatever way the text arrived.
+ */
+export function normalizeScopeDescription(description: string | null | undefined): string | null {
+  const trimmed = description?.trim() ?? '';
+  return trimmed === '' ? null : trimmed;
+}
+
+/**
+ * Sets what this project says it holds, or with `null` (or only whitespace) clears it
+ * ([ADR-0141](../../.ssot/ADR.md#adr-0141)). The text is stored trimmed.
+ *
+ * Returns what the row now holds and the length it held a moment before, read from the row locked
+ * `FOR UPDATE` in the transaction that writes (the pattern of `setProjectScoreFloor`, ADR-0121): the
+ * audit event records the two lengths and never the text. `undefined` when there is no such project.
+ */
+export async function setProjectScopeDescription(
+  db: Db,
+  id: string,
+  description: string | null,
+): Promise<{ previousLength: number; scopeDescription: string | null } | undefined> {
+  const next = normalizeScopeDescription(description);
+  // The route has already refused this through its schema (`400`); the check is for a caller that did not come
+  // through it, and it measures the stored (trimmed) text, which is what the ceiling is about.
+  if (next !== null && next.length > SCOPE_DESCRIPTION_MAX) {
+    throw new ValidationError(`The scope description is at most ${SCOPE_DESCRIPTION_MAX} characters.`);
+  }
+  return db.transaction(async (tx) => {
+    const [before] = await tx
+      .select({ scopeDescription: projects.scopeDescription })
+      .from(projects)
+      .where(eq(projects.id, id))
+      .limit(1)
+      .for('update');
+    if (!before) return undefined;
+    const [row] = await tx
+      .update(projects)
+      .set({ scopeDescription: next })
+      .where(eq(projects.id, id))
+      .returning({ scopeDescription: projects.scopeDescription });
+    return row ? { previousLength: before.scopeDescription?.length ?? 0, scopeDescription: row.scopeDescription } : undefined;
+  });
+}
+
 export async function getProjectByName(db: Db, name: string): Promise<ProjectRow | undefined> {
   const [row] = await db.select().from(projects).where(eq(projects.name, name)).limit(1);
   return row;

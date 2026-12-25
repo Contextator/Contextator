@@ -5,6 +5,10 @@
 // documents whatever their role here — or without an account at all. `account` is the third
 // (ADR-0054), and it is the one where a member's MCP access is their membership. The copy says which
 // is which, because the difference is the whole decision this panel is asking the operator to make.
+//
+// The panel also holds the project's scope description (ADR-0141): the one paragraph an agent is told
+// this endpoint holds. It sits here because it is the other thing a client learns about the endpoint
+// before it reads a single document.
 
 import { $, ApiError, api, closeDialog, copyText, el, emit, openDialog, relativeTime, serverNow, state, toast } from './core.js';
 import { canEdit, isAdmin } from './auth.js';
@@ -159,6 +163,175 @@ export function scopeBadge(token) {
   return el('span', { class: 'pill small token-scope', text: `sources: ${shown}`, title: `Reads only: ${token.sources.join(', ')}` });
 }
 
+/** The longest scope description the route takes, counted on the trimmed text as the route counts it (ADR-0141). */
+export const SCOPE_DESCRIPTION_MAX = 2000;
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** What the counter under the scope description says, from the text as typed. `over` is what blocks Save. */
+export function scopeDescriptionCount(text) {
+  const left = SCOPE_DESCRIPTION_MAX - String(text ?? '').trim().length;
+  return left >= 0
+    ? { left, over: false, text: `${plural(left, 'character')} left of ${SCOPE_DESCRIPTION_MAX}` }
+    : { left, over: true, text: `${plural(-left, 'character')} over the limit of ${SCOPE_DESCRIPTION_MAX}` };
+}
+
+/**
+ * Typing survives a re-render: an unsaved paragraph, the scroll position and the last save's outcome must
+ * not go with the old nodes, so they are kept here, for the one project on screen. `box` and `save` are the
+ * editor's nodes on screen. While one of them is in use they are not rebuilt at all (isEditingScope).
+ */
+const scopeUi = { projectId: null, draft: null, box: null, save: null, scrollTop: 0, saving: false, status: null };
+
+// A blur arrives on the press and `click` after the release. Drawing between the two would replace the
+// button under the pointer and lose the click, so leaving by pointer is settled only after the release.
+let pointerHeld = false;
+let leftDuringPress = false;
+// A task later: a `click`, and the focus moving on by Tab, both happen first.
+const announceLeft = () => setTimeout(() => emit('scope-released'));
+
+function leaveScopeEditor() {
+  if (pointerHeld) leftDuringPress = true;
+  else announceLeft();
+}
+
+export function watchPointer(target) {
+  target.addEventListener('pointerdown', () => (pointerHeld = true), true);
+  const released = () => {
+    pointerHeld = false;
+    if (leftDuringPress) announceLeft();
+    leftDuringPress = false;
+  };
+  // `pointercancel` and `contextmenu`: the two ways a press ends with no `pointerup`.
+  for (const type of ['pointerup', 'pointercancel', 'contextmenu']) target.addEventListener(type, released, true);
+}
+
+/** The box, or its Save button while it can be pressed. A window that lost focus keeps its `activeElement`. */
+function inScopeEditor() {
+  const active = document.activeElement;
+  return Boolean(active) && (active === scopeUi.box || (active === scopeUi.save && !active.disabled));
+}
+
+/**
+ * Whether the scope description is being edited. app.js replaces nothing in #detail while it is: a new
+ * textarea has no undo history and cuts off an IME composition. False as soon as keeping the screen would
+ * be wrong: another view or project, a deleted project, a manager role taken away.
+ */
+export const isEditingScope = () =>
+  (inScopeEditor() || leftDuringPress) &&
+  scopeUi.box?.isConnected === true &&
+  state.view === 'projects' &&
+  state.selectedId === scopeUi.projectId &&
+  state.projects.find((p) => p.id === scopeUi.projectId)?.access === 'manager';
+
+/**
+ * The scope description: a labelled box, what is left of the 2000 characters, Save, and the server's own
+ * words when it refuses. Only a project's manager gets a box that takes input; everyone else reads it.
+ */
+function renderScopeDescription(project) {
+  if (scopeUi.projectId !== project.id) {
+    Object.assign(scopeUi, { projectId: project.id, draft: null, box: null, save: null, scrollTop: 0, saving: false, status: null });
+  }
+  const mayEdit = project.access === 'manager';
+  const id = `scope-description-${project.id}`;
+  const saved = () => project.scopeDescription ?? '';
+
+  const counter = el('span', { class: 'field-hint', id: `${id}-count` });
+  const status = el('span', { class: 'field-hint', role: 'status' });
+  const failure = el('p', { class: 'form-error', role: 'alert', hidden: true });
+  const save = el('button', { type: 'button', class: 'primary small', text: 'Save', onblur: leaveScopeEditor });
+
+  const box = el('textarea', {
+    id,
+    name: 'scopeDescription',
+    rows: 5,
+    readonly: !mayEdit,
+    placeholder: mayEdit ? 'What this project holds — and what it does not. Empty means nothing is said.' : 'Nothing written yet.',
+    'aria-describedby': `${id}-hint ${id}-count`,
+    oninput: () => {
+      scopeUi.draft = box.value;
+      scopeUi.status = null;
+      sync();
+    },
+    // A scrolled detached node reads 0, so this one has to be noted while the box is still on screen.
+    onscroll: () => {
+      scopeUi.scrollTop = box.scrollTop;
+    },
+    onblur: leaveScopeEditor,
+  });
+  box.value = scopeUi.draft ?? saved();
+  Object.assign(scopeUi, { box, save });
+
+  /** Brings counter, button and messages in line with the box, in place: a re-render here would drop the caret. */
+  function sync() {
+    const count = scopeDescriptionCount(box.value);
+    counter.textContent = mayEdit ? count.text : 'Read only — a project manager edits this.';
+    box.setAttribute('aria-invalid', mayEdit && count.over ? 'true' : 'false');
+    save.disabled = scopeUi.saving || count.over || box.value.trim() === saved().trim();
+    save.textContent = scopeUi.saving ? 'Saving…' : 'Save';
+    const outcome = scopeUi.status;
+    status.textContent = outcome?.kind === 'saved' ? outcome.message : '';
+    failure.textContent = outcome?.kind === 'error' ? outcome.message : '';
+    failure.hidden = outcome?.kind !== 'error';
+  }
+
+  save.addEventListener('click', async () => {
+    const text = box.value.trim();
+    if (!mayEdit || scopeUi.saving || text.length > SCOPE_DESCRIPTION_MAX) return;
+    scopeUi.saving = true;
+    scopeUi.status = null;
+    sync();
+    const current = scopeUi.projectId === project.id;
+    try {
+      // An empty box clears it: the route reads `null` (and whitespace) as "nothing written".
+      const reply = await api(`/api/projects/${project.id}/scope-description`, {
+        method: 'PATCH',
+        body: { scopeDescription: text === '' ? null : text },
+      });
+      const stored = reply?.scopeDescription ?? null;
+      // A poll during the request swaps `state.projects` for new objects read before the write, so the one on
+      // screen may not be `project` any more. Both are corrected, and `refresh` replaces whatever is in flight.
+      project.scopeDescription = stored;
+      const live = state.projects.find((p) => p.id === project.id);
+      if (live) live.scopeDescription = stored;
+      if (current && scopeUi.projectId === project.id) {
+        scopeUi.draft = null;
+        box.value = saved();
+        scopeUi.status = { kind: 'saved', message: 'Saved.' };
+      }
+      emit('refresh');
+    } catch (err) {
+      if (current && scopeUi.projectId === project.id) scopeUi.status = { kind: 'error', message: err.message };
+    } finally {
+      if (current && scopeUi.projectId === project.id) scopeUi.saving = false;
+      sync();
+      // A render replaced these nodes mid-request; the new ones were built while it was still saving.
+      if (box.isConnected === false) emit('render');
+    }
+  });
+
+  sync();
+  // Scrolling needs a node that is in the document, which this one is once the caller has appended it.
+  queueMicrotask(() => {
+    if (box.isConnected && scopeUi.scrollTop) box.scrollTop = scopeUi.scrollTop;
+  });
+
+  return el('div', { class: 'panel-body scope-description' }, [
+    el('div', { class: 'field' }, [
+      el('label', { class: 'field-label', for: id, text: 'Scope description' }),
+      el('span', {
+        class: 'field-hint',
+        id: `${id}-hint`,
+        text: "Connected agents are told this as what the project holds — in the server instructions, and in the project's skill on newer clients — so say what the documents cover and what they leave out.",
+      }),
+      box,
+      counter,
+    ]),
+    mayEdit ? el('div', { class: 'token-foot' }, [save, status]) : null,
+    failure,
+  ]);
+}
+
 export function renderMcpAccess(project) {
   const mode = modeOf(project);
   const tokens = state.mcpTokensFor === project.id ? state.mcpTokens : [];
@@ -257,6 +430,8 @@ export function renderMcpAccess(project) {
           el('span', { class: 'field-hint', text: 'Shown once when it is created; the server keeps only a hash.' }),
         ])
       : null,
+
+    renderScopeDescription(project),
   ]);
 }
 
@@ -376,6 +551,7 @@ export function showMcpSecret(project, secret) {
 
 export function initMcpUi() {
   initNetworksUi();
+  watchPointer(document);
   const dialog = $('#token-dialog');
   const form = $('#token-form');
   const errorNode = $('#token-error');

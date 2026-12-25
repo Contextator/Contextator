@@ -32,6 +32,9 @@ the app, and is free software under the **AGPL-3.0-or-later** with a commercial 
   model covering 100 languages incl. Turkish). Switch to OpenAI embeddings with two env vars.
 - **Admin dashboard** at `http://localhost:3444/` to manage projects and their sources — add a repository,
   drop a folder or an archive on the page, test a connection, trigger re-indexing and watch progress.
+- **Each endpoint says what it holds.** Write a short scope description and connected agents are told it, so one
+  connected to several projects can tell which to ask; 2026-07-28 clients are also served a skill that lists the
+  sources. See [Connecting AI clients](docs/connecting-ai-clients.md#what-a-client-is-told-about-a-project).
 - **Accounts and roles.** People sign in with their own account. `root` and `admin` manage everything and
   everyone; a `member` sees only the projects it is assigned to, as a read-only `viewer` or an `editor` that
   adds sources, uploads files and re-indexes. Any account can mint its own named, scoped, revocable **API

@@ -6,6 +6,7 @@ import { parse as parseYaml } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
 import { MCP_PROMPT_NAMES } from '../src/mcp/prompts.js';
+import { TOOL_GUIDE } from '../src/mcp/tool-guide.js';
 import { MCP_TOOL_NAMES } from '../src/mcp/tool-names.js';
 
 /**
@@ -189,6 +190,11 @@ describe('skills/contextator/SKILL.md', () => {
       const missing = MCP_TOOL_NAMES.filter((tool) => !mentioned.includes(tool));
       expect(missing).toEqual([]);
     });
+  });
+
+  it('has the body the project skill serves as its tool guide (`src/mcp/tool-guide.ts`; `skills/` is not in the image)', () => {
+    // The blank line after the frontmatter is the file's layout, not part of the body.
+    expect(TOOL_GUIDE).toBe(splitFrontmatter(skill)?.body.replace(/^\n/, ''));
   });
 
   it('passes the whole check', () => {

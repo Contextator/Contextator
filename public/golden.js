@@ -188,7 +188,8 @@ function questionRow(project, q, mayEdit) {
             class: `danger small${confirming ? ' confirm' : ''}`,
             text: confirming ? 'Confirm' : 'Delete',
             'aria-label': confirming ? `Confirm deleting the question ${q.key}` : `Delete the question ${q.key}`,
-            onclick: () => (confirming ? void removeQuestion(project, q) : askDelete(q)),
+            // From state, not `confirming`: a held #detail (ADR-0141) can show a button for a delete already sent.
+            onclick: () => (g.confirmDelete === q.id ? void removeQuestion(project, q) : askDelete(q)),
           }),
           confirming ? el('button', { type: 'button', class: 'ghost small', text: 'Keep', onclick: () => askDelete(null) }) : null,
         ])

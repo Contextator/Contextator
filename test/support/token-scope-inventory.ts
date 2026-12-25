@@ -28,6 +28,17 @@ export const RESOURCE_METHOD_SCOPE: Readonly<Record<string, ScopeDisposition>> =
 };
 
 /**
+ * The three ways the project skill is served ([ADR-0141](../../.ssot/ADR.md#adr-0141)): each builds the file from
+ * the sources the credential may read. The reads go through `resources/read`, but to the skill source and not to
+ * a document, so they are asserted on their own.
+ */
+export const SKILL_SCOPE: Readonly<Record<string, ScopeDisposition>> = {
+  'skills/list': { applies: true },
+  'skills/get': { applies: true },
+  'skill file read': { applies: true },
+};
+
+/**
  * The surfaces that are not a tool or a resource method, each with its disposition. They are not enumerable
  * from code, so the itest asserts them by name, and this is their one list.
  */

@@ -7,12 +7,15 @@ import {
   ResourceNotFoundError,
   type ServerContext,
 } from '@modelcontextprotocol/server';
+import { SKILLS_EXTENSION_ID, type SkillSource } from '@modelcontextprotocol/server/ext/skills';
 import { LIST_TOPICS_DEFAULT_LIMIT } from '../config.js';
 import type { ProjectRow } from '../db/schema.js';
 import { normalizeRelativePath } from '../services/fs-scan.js';
 import { getProjectById } from '../services/projects.js';
 import { getDocument, listDocumentsForProject } from '../services/vector-store.js';
-import { type ToolContext, decodeCursor, encodeCursor, sourceScopeOf } from './tools.js';
+import { callSourceScope } from './call-scope.js';
+import { SKILL_URI_PREFIX } from './project-skill.js';
+import { type ToolContext, decodeCursor, encodeCursor } from './tools.js';
 
 /**
  * The project's documents as MCP resources (spec 2025-06-18 / 2025-11-25, `resources/list`,
@@ -41,6 +44,11 @@ import { type ToolContext, decodeCursor, encodeCursor, sourceScopeOf } from './t
  *
  * The list pages with `list_topics`' keyset cursor ([ADR-0043](../../.ssot/ADR.md#adr-0043)), so a
  * project of any size answers `resources/list` in pages of a fixed size and never all at once.
+ *
+ * **The `skill://` URIs of the Skills extension are answered here too** ([ADR-0141](../../.ssot/ADR.md#adr-0141)).
+ * `SkillsExtension.attach` registers a resource template on `McpServer`, whose own resource handlers the ones
+ * below replace; so the template is listed here and a `skill://` read is handed to the project's `SkillSource`.
+ * That is only so when the server was given one (the modern era), and no `contextator://` answer depends on it.
  */
 
 export const RESOURCE_SCHEME = 'contextator:';
@@ -110,22 +118,20 @@ const notFound = (uri: string): ResourceNotFoundError => new ResourceNotFoundErr
  * `McpServer.registerResource`, whose list ignores the cursor and would answer a large project in one
  * page — criterion 4 of the phase that added this, and the reason `list_topics` pages at all.
  *
- * Must be called before the server connects: it declares the `resources` capability.
+ * Must be called before the server connects: it declares the `resources` capability. With `skill`, it must be
+ * called *after* `SkillsExtension.attach`: the SDK refuses to attach over handlers that already exist, and the
+ * ones set here are what replaces the SDK's own.
  */
 export function registerResources(
   server: McpServer,
   ctx: Pick<ToolContext, 'db' | 'log'>,
   project: ProjectRow,
-  opts: { pageSize?: number; fallbackScope?: string[] | null } = {},
+  opts: { pageSize?: number; fallbackScope?: string[] | null; skill?: SkillSource } = {},
 ): void {
   const { db, log } = ctx;
   const pageSize = opts.pageSize ?? RESOURCE_LIST_PAGE_SIZE;
-  // The source scope of the call's own credential, as `registerTools` reads it (ADR-0099, ADR-0133); the
-  // factory's is for a call with no HTTP request behind it.
-  const scopeOf = (call: ServerContext): string[] | null => {
-    const auth = call.http?.authInfo;
-    return auth ? sourceScopeOf(auth) : (opts.fallbackScope ?? null);
-  };
+  // The source scope of the call's own credential, as `registerTools` reads it.
+  const scopeOf = (call: ServerContext): string[] | null => callSourceScope(call, opts.fallbackScope);
   server.server.registerCapabilities({ resources: { listChanged: false } });
 
   const unexpected = (err: unknown, method: string): ProtocolError => {
@@ -173,12 +179,20 @@ export function registerResources(
         description: 'One indexed document, by the path search_docs and list_topics show ("<source>/<path>").',
         mimeType: 'text/markdown',
       },
+      // As `McpServer` would list the template the extension registered.
+      ...(opts.skill ? [{ name: SKILLS_EXTENSION_ID, uriTemplate: `${SKILL_URI_PREFIX}{+path}` }] : []),
     ],
   }));
 
   server.server.setRequestHandler('resources/read', async (request, call): Promise<ReadResourceResult> => {
     const { uri } = request.params;
     try {
+      if (opts.skill && uri.startsWith(SKILL_URI_PREFIX)) {
+        const file = await opts.skill.read(uri, call);
+        // The project's source serves text only.
+        if (!file || !('text' in file)) throw notFound(uri);
+        return { contents: [{ uri, mimeType: file.mimeType, text: file.text }] };
+      }
       const target = parseDocumentUri(uri);
       // Another project's URI is answered exactly as a path that does not exist.
       if (!target || target.project !== project.name) throw notFound(uri);

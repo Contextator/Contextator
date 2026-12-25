@@ -247,6 +247,7 @@ export async function exportProject(
         maxDocuments: project.maxDocuments,
         maxChunks: project.maxChunks,
         maxUploadBytes: project.maxUploadBytes,
+        scopeDescription: project.scopeDescription,
         lastIndexedAt: project.lastIndexedAt?.toISOString() ?? null,
       },
       counts: { sources: sources.length, documents: written.documents, chunks: written.chunks, ...uploads, goldenQuestions: questions.length },

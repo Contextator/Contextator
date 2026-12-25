@@ -10,8 +10,29 @@ could change a public contract in a minor version.
 
 ## [Unreleased]
 
+### Added
+
+- **A project can describe what it holds** (#110, ADR-0141). `PATCH /api/projects/:id/scope-description` (a manager's)
+  sets one paragraph of at most 2000 characters, or clears it with `null`; `GET /api/projects` and
+  `GET /api/projects/:id` return it as `scopeDescription`. The audit event records the length before and after and never
+  the text. The description travels in a project export (an optional `scopeDescription` in the manifest, no
+  `manifestVersion` change) and an import restores it. Migration `0032_project_scope_description` adds a nullable
+  column; nothing is backfilled. A project's description is now part of the MCP `instructions` in both protocol
+  eras, right after the first sentence (line breaks folded to spaces); it is the operator's text and nothing else,
+  so it does not depend on the token and names no source. A project without a description is answered byte for byte
+  as before, on a project with sources too.
+- **Each project endpoint serves a skill to 2026-07-28 clients** (#110, ADR-0141), through the MCP Skills extension
+  `io.modelcontextprotocol/skills` (SEP-2640): `skills/list`, `skills/get` and a `resources/read` of one
+  `skill://<name>/SKILL.md`. The file holds the project's scope description, its sources (each with the versions its
+  indexed documents carry) and the tool-use guide; no document text, counts or dates, so its digest moves only when one
+  of those (or a release's wording of the guide) does. A token bound to sources gets a file naming its own sources only,
+  cached `private`. `skills/list` and `skills/get` answer `ttlMs: 0`, so a client does not reuse an old digest. The skill name is the
+  project name with runs of `_` and `-` as one `-`. A modern-era `resources/templates/list` now lists `skill://{+path}`
+  after the document template. A 2025-era client is told nothing new.
+
 ### Fixed
 
+- **Opening a second delete confirmation in the dashboard no longer leaves the first one armed for one-click delete.**
 - **A file whose text carries NUL characters no longer fails the whole index run** (#111). PostgreSQL does not store
   U+0000 in a text column, so one PDF whose `Title` a scanner driver had padded with it, or one text file containing
   it, ended the run with `invalid byte sequence for encoding "UTF8": 0x00`, and every later run stopped at the same

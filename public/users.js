@@ -299,8 +299,8 @@ function userRow(u, activeRoots) {
 function askDeleteUser(u) {
   state.confirmDeleteUser = u.id;
   emit('render');
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => {
+  clearTimeout(state.confirmTimers.user);
+  state.confirmTimers.user = setTimeout(() => {
     if (state.confirmDeleteUser === u.id) {
       state.confirmDeleteUser = null;
       emit('render');

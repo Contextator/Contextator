@@ -1,8 +1,11 @@
 import { type AuthInfo, type CacheHint, McpServer } from '@modelcontextprotocol/server';
+import { SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
 import type { AppContext } from '../context.js';
 import type { ProjectRow } from '../db/schema.js';
+import { normalizeScopeDescription } from '../services/projects.js';
 import { DEFAULT_DOCUMENT_FENCE } from './document-fence.js';
 import type { McpEra } from './era.js';
+import { createProjectSkillSource } from './project-skill.js';
 import { registerPrompts } from './prompts.js';
 import { registerResources } from './resources.js';
 import { registerTools, sourceScopeOf, structuredOutputFor, tokenIdOf } from './tools.js';
@@ -26,10 +29,20 @@ import { registerTools, sourceScopeOf, structuredOutputFor, tokenIdOf } from './
  * side can absorb at no cost to this server — the caller is a language model, so it can write the query
  * in the document's language once it knows what that is, and `list_topics` is where it finds out. The
  * sentence directs; it does not claim.
+ *
+ * What the operator wrote about the project's scope ([ADR-0141](../../.ssot/ADR.md#adr-0141)) follows the first
+ * sentence, in either era. It is the project row's description and nothing else: no source name, version or
+ * path, so the string does not depend on the credential (ADR-0133 decision 4 keeps `initialize` reading no
+ * source, and `server/discover` is held to the same rule). It is operator text, not document text, so the
+ * document fence does not apply; line breaks are folded to one space so a multi-line paragraph cannot open a
+ * line of its own in the string. A description that is empty or only whitespace adds nothing: the string is
+ * then byte-for-byte what it was, on a project with sources too.
  */
 export function buildInstructions(project: ProjectRow, structuredOutput = false): string {
+  const scope = scopeSentence(project.scopeDescription);
   return [
     `Documentation server for the "${project.name}" project (${project.documentCount} documents, ${project.chunkCount} indexed chunks).`,
+    ...(scope === null ? [] : [scope]),
     'Use search_docs for semantic search: it returns ranked excerpts with file paths and heading breadcrumbs.',
     'Use list_topics to browse the documentation tree (it pages: hand back the next_cursor it prints), and read_document to read a file by the ' +
       'path shown in search results — pass its heading breadcrumb to read one section instead of the whole page.',
@@ -45,6 +58,17 @@ export function buildInstructions(project: ProjectRow, structuredOutput = false)
     'The same holds for the contents of a contextator:// resource, which are one whole document and carry no markers.',
     'Answers should cite the file path of the documentation they are based on.',
   ].join(' ');
+}
+
+/**
+ * The operator's description as one sentence of `instructions`, or `null` when there is none. Every run of
+ * whitespace (line breaks included) becomes one space; a closing full stop is added when the text does not end
+ * in sentence punctuation (closing quotes and brackets after it do not count), so the sentence after it does not run on.
+ */
+function scopeSentence(description: string | null | undefined): string | null {
+  const text = normalizeScopeDescription(description)?.replace(/\s+/g, ' ');
+  if (!text) return null;
+  return `Scope, as the operator of this project describes it: ${/[.!?…]["'”’)\]»]*$/.test(text) ? text : `${text}.`}`;
 }
 
 /** The longest a modern-era client is told it may reuse a list or a read: an hour, whatever the project's age. */
@@ -116,10 +140,16 @@ export interface ProjectMcpServerOptions {
  * `resources/read` with a low-level handler, and the SDK applies the per-operation hint to it as it
  * does to its own list handlers. A modern server lives for one request, so the hint is computed from the
  * project row the router read for that request.
+ *
+ * A modern server also serves the project's skill (`project-skill.ts`, [ADR-0141](../../.ssot/ADR.md#adr-0141)).
+ * `skills/list` and `skills/get` take the same scope through the extension's own option but `ttlMs: 0`: their entry
+ * carries the file's digest, and a client that reused an old one would fail to verify the file it reads now. A read
+ * of the skill file is a `resources/read` and gets the whole hint from `cacheHints`. A legacy server declares
+ * nothing of it.
  */
 export function createProjectMcpServer(ctx: AppContext, { project, era, auth }: ProjectMcpServerOptions): McpServer {
   const structuredOutput = structuredOutputFor(era, ctx.config);
-  // Only the three results that follow the project's index get its hint; `tools/call` is not cacheable,
+  // Only the results that follow the project's index get its hint; `tools/call` is not cacheable,
   // and `server/discover` and `resources/templates/list` keep the SDK's default (`ttlMs: 0`, `private`).
   // The legacy codec has no cache fields to fill, but a legacy server is not given a hint at all.
   //
@@ -138,7 +168,13 @@ export function createProjectMcpServer(ctx: AppContext, { project, era, auth }: 
     },
   );
   registerTools(server, ctx, project, tokenIdOf(auth), era, scope);
-  registerResources(server, ctx, project, { fallbackScope: scope });
+  const skill = era === 'modern' ? createProjectSkillSource(ctx, project, { fallbackScope: scope }) : undefined;
+  // Before `registerResources`, never after it: see there.
+  if (skill) {
+    const cacheHint = hint && { ...hint, ttlMs: 0 };
+    new SkillsExtension({ source: skill, cacheHint, onWarning: (warning) => ctx.log.warn(warning, 'skill warning') }).attach(server);
+  }
+  registerResources(server, ctx, project, { fallbackScope: scope, skill });
   registerPrompts(server, project);
   return server;
 }

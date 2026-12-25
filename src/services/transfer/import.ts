@@ -14,7 +14,7 @@ import { removeProjectDir, sourceCurrentDir } from '../data-dir.js';
 import { GoldenQuestionInputSchema, MAX_GOLDEN_QUESTIONS, type GoldenQuestionInput, replaceGoldenQuestions } from '../golden-questions.js';
 import { GoldenRowSchema } from '../golden-row.js';
 import { allowedExtensionsFor, FLAVORS, type Flavor } from '../flavors.js';
-import { createProject } from '../projects.js';
+import { createProject, normalizeScopeDescription } from '../projects.js';
 import { normalizeSourceUrl, parseSourceDate } from '../source-url.js';
 import { GDRIVE_SERVER_KEYS, GITHUB_SERVER_KEYS, SOURCE_TYPES, type SourceType, parseSourceConfig, sourceVersion } from '../sources.js';
 import { textSearchConfigFor } from '../text-search.js';
@@ -240,6 +240,8 @@ async function landProject(
       maxDocuments: manifest.project.maxDocuments ?? null,
       maxChunks: manifest.project.maxChunks ?? null,
       maxUploadBytes: manifest.project.maxUploadBytes ?? null,
+      // Normalised as the route does, so a hand-edited manifest cannot leave padding or whitespace in the row.
+      scopeDescription: normalizeScopeDescription(manifest.project.scopeDescription),
       // A true statement about the corpus: this text was indexed then, on another machine.
       lastIndexedAt: manifest.project.lastIndexedAt ? new Date(manifest.project.lastIndexedAt) : null,
       status: 'idle',

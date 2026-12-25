@@ -59,6 +59,7 @@ PATCH /api/projects/:id/mcp-tokens/:tokenId  project:editor
 PATCH /api/projects/:id/mcp-tokens/:tokenId/sources  project:editor
 PATCH /api/projects/:id/query-log  project:manager
 PATCH /api/projects/:id/quotas  project:manager
+PATCH /api/projects/:id/scope-description  project:manager
 PATCH /api/projects/:id/score-floor  project:manager
 PATCH /api/projects/:id/sources/:sid  project:editor
 PATCH /api/users/:id  role:admin
