@@ -952,6 +952,31 @@ export async function listDocumentVersions(db: Db, projectId: string, generation
 }
 
 /**
+ * `listDocumentVersions` told apart by source, for the project skill
+ * ([ADR-0141](../../.ssot/ADR.md#adr-0141)): read off the documents for the same reason, so that a version it
+ * names beside a source is one `search_docs` accepts for that source now. Ordered by version, then source.
+ */
+export async function listSourceDocumentVersions(
+  db: Db,
+  projectId: string,
+  generation: number,
+  sourceIds?: readonly string[] | null,
+): Promise<Array<{ sourceId: string | null; version: string }>> {
+  return db
+    .selectDistinct({ sourceId: documents.sourceId, version: documents.version })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.projectId, projectId),
+        eq(documents.indexGeneration, generation),
+        ne(documents.version, ''),
+        withinSourceScope(documents.sourceId, sourceIds),
+      ),
+    )
+    .orderBy(asc(documents.version), asc(documents.sourceId));
+}
+
+/**
  * The document and chunk totals of a token's scope, for `list_topics`'s header ([ADR-0133](../../.ssot/ADR.md#adr-0133)):
  * the project's own totals would say how much exists outside the scope. Read off `documents.chunk_count`, the
  * column `recountProject` sums.

@@ -1,15 +1,25 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
+import { createMcpHandler, InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import { LATEST_PROTOCOL_VERSION, type JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../../src/config.js';
+import type { AppContext } from '../../src/context.js';
 import type { ProjectRow } from '../../src/db/schema.js';
 import type { McpEra } from '../../src/mcp/era.js';
 import { registerPrompts } from '../../src/mcp/prompts.js';
 import { registerResources } from '../../src/mcp/resources.js';
+import { createProjectMcpServer } from '../../src/mcp/server-factory.js';
 import { registerTools, type ToolContext } from '../../src/mcp/tools.js';
 import { recordJson, sortKeys, withoutWording } from '../support/contract-json.js';
+
+// The three reads behind the project skill; no other listing below touches the database.
+vi.mock('../../src/services/projects.js', async (original) => ({
+  ...(await original<object>()),
+  getProjectById: async () => ({ scopeDescription: 'A fixture.', liveGeneration: 0 }),
+}));
+vi.mock('../../src/services/sources.js', async (original) => ({ ...(await original<object>()), listSources: async () => [] }));
+vi.mock('../../src/services/vector-store.js', async (original) => ({ ...(await original<object>()), listSourceDocumentVersions: async () => [] }));
 
 /**
  * **The MCP surface as a contract** ([ADR-0137](../../.ssot/ADR.md#adr-0137), Tier 1): what a client is
@@ -27,7 +37,10 @@ import { recordJson, sortKeys, withoutWording } from '../support/contract-json.j
  *
  * Two `tools/list` snapshots, because the two protocol eras differ: `legacy` with `MCP_STRUCTURED_OUTPUT`
  * off (its default, [ADR-0100](../../.ssot/ADR.md#adr-0100)) has no `outputSchema`, `modern` always has one.
- * Prompts and resource templates are the same in both eras. `report_gap` is registered only while the query
+ * Prompts are the same in both eras, and so are the resource templates, except that the modern era adds the
+ * `skill://` template of the Skills extension ([ADR-0141](../../.ssot/ADR.md#adr-0141)): `mcp-skills.json` records
+ * what only that era has (the capability, that template and the shape of the `skills/list` entry, whose digest and
+ * size follow the wording of the tool guide and are recorded as their form). `report_gap` is registered only while the query
  * log is on ([ADR-0125](../../.ssot/ADR.md#adr-0125)), so the fixture turns it on and it is in the contract.
  *
  * The registrations are read through a real `McpServer` and an in-memory transport with a hollow context:
@@ -103,6 +116,46 @@ async function listings(era: McpEra, methods: string[]): Promise<Listing[]> {
   }
 }
 
+/** One 2026-07-28 request to the server the factory builds, through the SDK's own handler; returns the `result`. */
+async function modernResult(target: ProjectRow, method: string): Promise<Listing> {
+  const ctx = { ...toolContext, version: '0.0.0', queryLog: undefined } as unknown as AppContext;
+  const handler = createMcpHandler(({ era }) => createProjectMcpServer(ctx, { project: target, era }), { legacy: 'reject' });
+  try {
+    const response = await handler.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': method,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method,
+          params: {
+            _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} },
+          },
+        }),
+      }),
+    );
+    const text = await response.text();
+    const payload = text.startsWith('{')
+      ? text
+      : (text
+          .split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5))
+          .pop() ?? '');
+    const reply = JSON.parse(payload) as { result?: Listing };
+    if (!reply.result) throw new Error(`${method} failed: ${text}`);
+    return reply.result;
+  } finally {
+    await handler.close();
+  }
+}
+
 /** Tier 3 out, order out: see the header. Pure, so a mutation of the input is never the cause of a diff. */
 const normalise = (value: unknown): unknown => sortKeys(withoutWording(value));
 
@@ -140,6 +193,25 @@ describe('the MCP surface is a contract', () => {
     const [templates] = await listings('legacy', ['resources/templates/list']);
     expect((templates.resourceTemplates as unknown[]).length).toBe(1);
     await expect(record(templates.resourceTemplates)).toMatchFileSnapshot(path.join(SNAPSHOTS, 'mcp-resource-templates.json'));
+  });
+
+  it('records what the modern era adds for the project skill', async () => {
+    // An underscore in the name, so that the skill-name rule is part of the record.
+    const target = { ...project, name: 'fixture_project', documentCount: 0, chunkCount: 0, mcpAuth: 'open', status: 'idle' } as ProjectRow;
+    const discover = await modernResult(target, 'server/discover');
+    const templates = await modernResult(target, 'resources/templates/list');
+    const list = await modernResult(target, 'skills/list');
+    const skills = list.skills as Array<{ uri: string; frontmatter: object; resources: Array<{ uri: string; digest: string; size: number }> }>;
+    const surface = {
+      extensions: (discover.capabilities as { extensions?: unknown }).extensions,
+      resourceTemplates: byName(templates.resourceTemplates),
+      skills: skills.map((skill) => ({
+        uri: skill.uri,
+        frontmatterKeys: Object.keys(skill.frontmatter).sort(),
+        resources: skill.resources.map((r) => ({ uri: r.uri, digest: r.digest.replace(/[0-9a-f]{64}$/, '<hex>'), size: typeof r.size })),
+      })),
+    };
+    await expect(recordJson(withoutWording(surface))).toMatchFileSnapshot(path.join(SNAPSHOTS, 'mcp-skills.json'));
   });
 
   it('strips the wording and only the wording', () => {

@@ -14,7 +14,7 @@ import { registerOauthClient } from '../../src/services/auth/oauth.js';
 import { setMemberRole } from '../../src/services/auth/memberships.js';
 import { createUser } from '../../src/services/auth/users.js';
 import { recountProject, searchChunks } from '../../src/services/vector-store.js';
-import { OTHER_SCOPE, RESOURCE_METHOD_SCOPE, TOOL_SCOPE } from '../support/token-scope-inventory.js';
+import { OTHER_SCOPE, RESOURCE_METHOD_SCOPE, SKILL_SCOPE, TOOL_SCOPE } from '../support/token-scope-inventory.js';
 import { applySchema, createTestDatabase, dropTestDatabase, silentLogger, type TestDatabase } from './support/postgres.js';
 import { seedDocument, seedProject, startMcpInstance, stubVector, type LiveInstance } from './support/mcp-instance.js';
 
@@ -408,6 +408,38 @@ describe('the read paths, each asserted on its own', () => {
     proved.add('resources/read');
   });
 
+  it('skills/list, skills/get and the skill file: a source outside the scope, its label and its version are not in the skill', async () => {
+    const uri = 'skill://scoped-project/SKILL.md';
+    const entryOf = async (token: string, method: 'skills/list' | 'skills/get') => {
+      const reply = await rpc(project, token, method, method === 'skills/get' ? { uri } : {});
+      expect(reply.error, method).toBeUndefined();
+      const skill = method === 'skills/get' ? reply.result?.skill : (reply.result?.skills as unknown[] | undefined)?.[0];
+      return skill as { uri: string; resources: Array<{ digest: string; size: number }> };
+    };
+    const fileOf = async (token: string): Promise<string> => {
+      const reply = await rpc(project, token, 'resources/read', { uri });
+      expect(reply.error).toBeUndefined();
+      return (reply.result?.contents as Array<{ text: string }> | undefined)?.[0]?.text ?? '';
+    };
+
+    const whole = await fileOf(wholeToken);
+    // `v9-hidden` is payroll's version alone: it is beside payroll, and in no scoped answer below.
+    expect(whole).toContain('- payroll (plain: Payroll records, version: v9-hidden)');
+    const scopedFile = await fileOf(scopedToken);
+    expect(scopedFile).toContain('- handbook (plain)');
+    expect(leaks(scopedFile)).toEqual([]);
+    proved.add('skill file read');
+
+    // An entry carries the file's digest and size, so it too is the credential's own.
+    for (const method of ['skills/list', 'skills/get'] as const) {
+      const scopedEntry = await entryOf(scopedToken, method);
+      expect(leaks(JSON.stringify(scopedEntry))).toEqual([]);
+      expect(scopedEntry.resources).toEqual([expect.objectContaining({ size: Buffer.byteLength(scopedFile) })]);
+      expect((await entryOf(wholeToken, method)).resources).toEqual([expect.objectContaining({ size: Buffer.byteLength(whole) })]);
+      proved.add(method);
+    }
+  });
+
   it('a legacy-era session reads the scope too', async () => {
     const url = `${live.origin}/mcp/${project.name}`;
     const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${scopedToken}` };
@@ -493,7 +525,7 @@ describe('the read paths, each asserted on its own', () => {
   });
 
   it('a name in MCP_TOOL_NAMES, a resource method or a listed surface without an assertion fails here', () => {
-    for (const [name, disposition] of [...Object.entries(TOOL_SCOPE), ...Object.entries(RESOURCE_METHOD_SCOPE)]) {
+    for (const [name, disposition] of [...Object.entries(TOOL_SCOPE), ...Object.entries(RESOURCE_METHOD_SCOPE), ...Object.entries(SKILL_SCOPE)]) {
       if (disposition.applies) expect(proved.has(name), `${name} says the scope applies and has no negative assertion in this file`).toBe(true);
       else expect(disposition.reason.length, `${name} does not apply and gives no reason`).toBeGreaterThan(10);
     }

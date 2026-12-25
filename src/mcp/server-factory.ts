@@ -1,9 +1,11 @@
 import { type AuthInfo, type CacheHint, McpServer } from '@modelcontextprotocol/server';
+import { SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
 import type { AppContext } from '../context.js';
 import type { ProjectRow } from '../db/schema.js';
 import { normalizeScopeDescription } from '../services/projects.js';
 import { DEFAULT_DOCUMENT_FENCE } from './document-fence.js';
 import type { McpEra } from './era.js';
+import { createProjectSkillSource } from './project-skill.js';
 import { registerPrompts } from './prompts.js';
 import { registerResources } from './resources.js';
 import { registerTools, sourceScopeOf, structuredOutputFor, tokenIdOf } from './tools.js';
@@ -138,10 +140,16 @@ export interface ProjectMcpServerOptions {
  * `resources/read` with a low-level handler, and the SDK applies the per-operation hint to it as it
  * does to its own list handlers. A modern server lives for one request, so the hint is computed from the
  * project row the router read for that request.
+ *
+ * A modern server also serves the project's skill (`project-skill.ts`, [ADR-0141](../../.ssot/ADR.md#adr-0141)).
+ * `skills/list` and `skills/get` take the same scope through the extension's own option but `ttlMs: 0`: their entry
+ * carries the file's digest, and a client that reused an old one would fail to verify the file it reads now. A read
+ * of the skill file is a `resources/read` and gets the whole hint from `cacheHints`. A legacy server declares
+ * nothing of it.
  */
 export function createProjectMcpServer(ctx: AppContext, { project, era, auth }: ProjectMcpServerOptions): McpServer {
   const structuredOutput = structuredOutputFor(era, ctx.config);
-  // Only the three results that follow the project's index get its hint; `tools/call` is not cacheable,
+  // Only the results that follow the project's index get its hint; `tools/call` is not cacheable,
   // and `server/discover` and `resources/templates/list` keep the SDK's default (`ttlMs: 0`, `private`).
   // The legacy codec has no cache fields to fill, but a legacy server is not given a hint at all.
   //
@@ -160,7 +168,13 @@ export function createProjectMcpServer(ctx: AppContext, { project, era, auth }: 
     },
   );
   registerTools(server, ctx, project, tokenIdOf(auth), era, scope);
-  registerResources(server, ctx, project, { fallbackScope: scope });
+  const skill = era === 'modern' ? createProjectSkillSource(ctx, project, { fallbackScope: scope }) : undefined;
+  // Before `registerResources`, never after it: see there.
+  if (skill) {
+    const cacheHint = hint && { ...hint, ttlMs: 0 };
+    new SkillsExtension({ source: skill, cacheHint, onWarning: (warning) => ctx.log.warn(warning, 'skill warning') }).attach(server);
+  }
+  registerResources(server, ctx, project, { fallbackScope: scope, skill });
   registerPrompts(server, project);
   return server;
 }

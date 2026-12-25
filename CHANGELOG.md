@@ -21,6 +21,14 @@ could change a public contract in a minor version.
   eras, right after the first sentence (line breaks folded to spaces); it is the operator's text and nothing else,
   so it does not depend on the token and names no source. A project without a description is answered byte for byte
   as before, on a project with sources too.
+- **Each project endpoint serves a skill to 2026-07-28 clients** (#110, ADR-0141), through the MCP Skills extension
+  `io.modelcontextprotocol/skills` (SEP-2640): `skills/list`, `skills/get` and a `resources/read` of one
+  `skill://<name>/SKILL.md`. The file holds the project's scope description, its sources (each with the versions its
+  indexed documents carry) and the tool-use guide; no document text, counts or dates, so its digest moves only when one
+  of those (or a release's wording of the guide) does. A token bound to sources gets a file naming its own sources only,
+  cached `private`. `skills/list` and `skills/get` answer `ttlMs: 0`, so a client does not reuse an old digest. The skill name is the
+  project name with runs of `_` and `-` as one `-`. A modern-era `resources/templates/list` now lists `skill://{+path}`
+  after the document template. A 2025-era client is told nothing new.
 
 ### Fixed
 
