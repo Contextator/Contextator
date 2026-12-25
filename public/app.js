@@ -27,7 +27,7 @@ import {
 } from './core.js';
 import { captureAuditFocus, loadAudit, renderAuditView } from './audit.js';
 import { canCreateProject, canDeleteProject, canEdit, initAuthUi, loadMe, renderUserMenu } from './auth.js';
-import { authHeaderFor, authModeBadge, initMcpUi, loadMcpTokens, renderMcpAccess, showMcpSecret } from './mcp.js';
+import { authHeaderFor, authModeBadge, initMcpUi, isEditingScope, loadMcpTokens, renderMcpAccess, showMcpSecret } from './mcp.js';
 import { initMembersUi, loadMembers, renderMembers } from './members.js';
 import {
   announceNotionOAuthOutcome,
@@ -1101,7 +1101,7 @@ function schedule() {
   // focused. It is the cheapest fix for the whole class of "my typing vanished".
   // …and the audit panel's filter bar is the same class of thing: a half-typed date, or a dropdown
   // the operator has open, does not survive #detail being replaced underneath it.
-  const typing = state.search.focused || state.audit.focusKey !== null;
+  const typing = state.search.focused || state.audit.focusKey !== null || isEditingScope();
   const interval = active || modelLoading ? POLL_ACTIVE_MS : isWatching() ? POLL_WATCH_MS : POLL_IDLE_MS;
   state.timer = setTimeout(refresh, typing ? POLL_TYPING_MS : interval);
 }
