@@ -223,6 +223,17 @@ export const bus = new EventTarget();
 export const emit = (type, detail) => bus.dispatchEvent(new CustomEvent(type, { detail }));
 export const onBus = (type, fn) => bus.addEventListener(type, fn);
 
+/**
+ * Puts an armed confirm button back as it reads unarmed, in place: the redraw that would do it is skipped
+ * while the scope description box is in use (ADR-0141). The click decides from state either way.
+ */
+export function disarmButton(kind, ...content) {
+  const button = $(`#detail [data-confirm="${kind}"]`);
+  if (!button) return;
+  button.classList.remove('confirm');
+  button.replaceChildren(...content);
+}
+
 export class ApiError extends Error {
   constructor(status, body) {
     super(body?.message || body?.error || `HTTP ${status}`);

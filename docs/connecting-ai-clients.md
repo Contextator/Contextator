@@ -97,8 +97,8 @@ Pass one of a source's versions to `search_docs` as `version`, or omit it to sea
 - **Each source line** gives the source's name, content type, label, language when one is set, and version when it has
   one. A source is configured with a single version, so each release is its own source. The versions listed are those of the documents currently indexed, which is what `search_docs` filters on: a version
   just entered on a source appears after an index run has applied it.
-- **`description`** is the scope description on one line, cut at a word to 300 characters. Without one it is a fixed
-  sentence naming the project, and the file has no scope paragraph.
+- **`description`** is the scope description on one line, cut at a word to 300 characters; a cut one ends in `…`, which
+  is not counted in the 300. Without a scope description it is a fixed sentence naming the project, and the file has no scope paragraph.
 - **A [source-bound token](mcp-access.md#binding-a-static-token-to-some-of-a-projects-sources)** is listed only its
   own sources and versions.
 - **No document text and no counts or dates** are in the file, so its digest does not move with every index run.

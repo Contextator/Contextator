@@ -177,21 +177,52 @@ export function scopeDescriptionCount(text) {
 }
 
 /**
- * Typing survives a re-render. The poll rebuilds the whole detail view, and an unsaved paragraph, the
- * selection and scroll position in it and the last save's outcome must not go with the old nodes; they are
- * kept here, for the one project on screen. `box` is the last textarea built: detached or not, it still
- * knows its selection.
+ * Typing survives a re-render: an unsaved paragraph, the scroll position and the last save's outcome must
+ * not go with the old nodes, so they are kept here, for the one project on screen. `box` and `save` are the
+ * editor's nodes on screen. While one of them is in use they are not rebuilt at all (isEditingScope).
  */
-const scopeUi = { projectId: null, draft: null, focused: false, box: null, scrollTop: 0, saving: false, status: null };
+const scopeUi = { projectId: null, draft: null, box: null, save: null, scrollTop: 0, saving: false, status: null };
+
+// A blur arrives on the press and `click` after the release. Drawing between the two would replace the
+// button under the pointer and lose the click, so leaving by pointer is settled only after the release.
+let pointerHeld = false;
+let leftDuringPress = false;
+// A task later: a `click`, and the focus moving on by Tab, both happen first.
+const announceLeft = () => setTimeout(() => emit('scope-released'));
+
+function leaveScopeEditor() {
+  if (pointerHeld) leftDuringPress = true;
+  else announceLeft();
+}
+
+export function watchPointer(target) {
+  target.addEventListener('pointerdown', () => (pointerHeld = true), true);
+  const released = () => {
+    pointerHeld = false;
+    if (leftDuringPress) announceLeft();
+    leftDuringPress = false;
+  };
+  // `pointercancel` and `contextmenu`: the two ways a press ends with no `pointerup`.
+  for (const type of ['pointerup', 'pointercancel', 'contextmenu']) target.addEventListener(type, released, true);
+}
+
+/** The box, or its Save button while it can be pressed. A window that lost focus keeps its `activeElement`. */
+function inScopeEditor() {
+  const active = document.activeElement;
+  return Boolean(active) && (active === scopeUi.box || (active === scopeUi.save && !active.disabled));
+}
 
 /**
- * Whether the operator is in the scope description box, for app.js to slow the poll as it does for the
- * search box. It goes by `focused` and not by `document.activeElement`: the poll is scheduled right after
- * a re-render, before the new box has had its focus back. A box that is not on screen never counts, or the
- * poll would stay slow for a field nobody can see.
+ * Whether the scope description is being edited. app.js replaces nothing in #detail while it is: a new
+ * textarea has no undo history and cuts off an IME composition. False as soon as keeping the screen would
+ * be wrong: another view or project, a deleted project, a manager role taken away.
  */
 export const isEditingScope = () =>
-  scopeUi.focused && scopeUi.box?.isConnected === true && state.view === 'projects' && state.selectedId === scopeUi.projectId;
+  (inScopeEditor() || leftDuringPress) &&
+  scopeUi.box?.isConnected === true &&
+  state.view === 'projects' &&
+  state.selectedId === scopeUi.projectId &&
+  state.projects.find((p) => p.id === scopeUi.projectId)?.access === 'manager';
 
 /**
  * The scope description: a labelled box, what is left of the 2000 characters, Save, and the server's own
@@ -199,7 +230,7 @@ export const isEditingScope = () =>
  */
 function renderScopeDescription(project) {
   if (scopeUi.projectId !== project.id) {
-    Object.assign(scopeUi, { projectId: project.id, draft: null, focused: false, box: null, scrollTop: 0, saving: false, status: null });
+    Object.assign(scopeUi, { projectId: project.id, draft: null, box: null, save: null, scrollTop: 0, saving: false, status: null });
   }
   const mayEdit = project.access === 'manager';
   const id = `scope-description-${project.id}`;
@@ -208,7 +239,7 @@ function renderScopeDescription(project) {
   const counter = el('span', { class: 'field-hint', id: `${id}-count` });
   const status = el('span', { class: 'field-hint', role: 'status' });
   const failure = el('p', { class: 'form-error', role: 'alert', hidden: true });
-  const save = el('button', { type: 'button', class: 'primary small', text: 'Save' });
+  const save = el('button', { type: 'button', class: 'primary small', text: 'Save', onblur: leaveScopeEditor });
 
   const box = el('textarea', {
     id,
@@ -226,25 +257,10 @@ function renderScopeDescription(project) {
     onscroll: () => {
       scopeUi.scrollTop = box.scrollTop;
     },
-    // A read-only box is never given its focus back, so it must not count as being edited.
-    onfocus: () => {
-      scopeUi.focused = mayEdit;
-    },
-    // Chrome blurs a focused node as it is removed, while it still looks connected (see search.js), so this
-    // asks a microtask later. A rebuilt view has a new box on screen by then, which takes the focus over. A
-    // box that is still `activeElement` only lost the window, and keeps its claim for the operator's return.
-    onblur: () => {
-      queueMicrotask(() => {
-        const rebuilt = !box.isConnected && scopeUi.box?.isConnected;
-        if (!rebuilt && document.activeElement !== box) scopeUi.focused = false;
-      });
-    },
+    onblur: leaveScopeEditor,
   });
   box.value = scopeUi.draft ?? saved();
-  if (!mayEdit) scopeUi.focused = false;
-  const previous = scopeUi.box;
-  if (previous) box.setSelectionRange?.(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
-  scopeUi.box = box;
+  Object.assign(scopeUi, { box, save });
 
   /** Brings counter, button and messages in line with the box, in place: a re-render here would drop the caret. */
   function sync() {
@@ -295,12 +311,9 @@ function renderScopeDescription(project) {
   });
 
   sync();
-  // Focus and scroll need a node that is in the document, which this one is once the caller has appended it.
+  // Scrolling needs a node that is in the document, which this one is once the caller has appended it.
   queueMicrotask(() => {
-    if (!box.isConnected) return;
-    // `preventScroll`: a poll must not drag the page back to a box the operator has scrolled away from.
-    if (scopeUi.focused) box.focus({ preventScroll: true });
-    if (scopeUi.scrollTop) box.scrollTop = scopeUi.scrollTop;
+    if (box.isConnected && scopeUi.scrollTop) box.scrollTop = scopeUi.scrollTop;
   });
 
   return el('div', { class: 'panel-body scope-description' }, [
@@ -538,6 +551,7 @@ export function showMcpSecret(project, secret) {
 
 export function initMcpUi() {
   initNetworksUi();
+  watchPointer(document);
   const dialog = $('#token-dialog');
   const form = $('#token-form');
   const errorNode = $('#token-error');

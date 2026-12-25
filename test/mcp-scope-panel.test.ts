@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error - public/ is untyped ES modules the browser loads directly (ADR-0022); see audit-panel.test.ts.
 import { bus, state } from '../public/core.js';
 // @ts-expect-error - see above.
-import { SCOPE_DESCRIPTION_MAX, isEditingScope, renderMcpAccess, scopeDescriptionCount } from '../public/mcp.js';
+import { SCOPE_DESCRIPTION_MAX, isEditingScope, renderMcpAccess, scopeDescriptionCount, watchPointer } from '../public/mcp.js';
 import { actionLabels, descendants, fakeDocument, type FakeNode } from './helpers/fake-dom.js';
 
 /**
@@ -56,54 +56,31 @@ const click = async (node: FakeNode) => {
 
 const reply = (status: number, body: unknown) => async () => ({ status, ok: status >= 200 && status < 300, text: async () => JSON.stringify(body) });
 
-/** What a `<textarea>` keeps of the operator's place, which `FakeNode` does not model. */
-function textareaDocument() {
-  const doc = fakeDocument();
-  return {
-    ...doc,
-    createElement: (tag: string) => {
-      const node = doc.createElement(tag);
-      if (tag !== 'textarea') return node;
-      return Object.assign(node, {
-        isConnected: false,
-        selectionStart: 0,
-        selectionEnd: 0,
-        selectionDirection: 'none',
-        scrollTop: 0,
-        focus: vi.fn(),
-        setSelectionRange(this: TextBox, start: number, end: number, direction: string) {
-          Object.assign(this, { selectionStart: start, selectionEnd: end, selectionDirection: direction });
-        },
-      });
-    },
-  };
-}
-
-type TextBox = FakeBox & {
-  isConnected: boolean;
-  selectionStart: number;
-  selectionEnd: number;
-  selectionDirection: string;
-  scrollTop: number;
-  focus: ReturnType<typeof vi.fn>;
-};
+type TextBox = FakeBox & { isConnected: boolean; scrollTop: number };
 
 const fire = (node: FakeNode, event: string) => (node.listeners.get(event) as () => void)();
 const microtasks = () => new Promise<void>((resolve) => queueMicrotask(resolve));
+/** Past the task in which leaving the box is settled. */
+const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve));
 
-/** Focused, part selected and scrolled, as an operator leaves it when the poll comes round. */
-async function inTheMiddleOfTyping(tree: FakeNode) {
+const focus = (node: FakeNode | null) => Object.assign(document, { activeElement: node });
+
+/** Attaches the box to the document, as the caller of the render does, and puts the operator in it. */
+function enter(tree: FakeNode): TextBox {
   const textarea = box(tree) as TextBox;
   textarea.isConnected = true;
-  await microtasks();
-  fire(textarea, 'focus');
-  Object.assign(textarea, { selectionStart: 2, selectionEnd: 7, selectionDirection: 'backward', scrollTop: 40 });
-  fire(textarea, 'scroll');
+  focus(textarea);
   return textarea;
 }
 
+/** Focus goes elsewhere, or nowhere, and the node it left is told. */
+function leave(node: FakeNode, to: FakeNode | null = null) {
+  focus(to);
+  fire(node, 'blur');
+}
+
 beforeEach(() => {
-  vi.stubGlobal('document', textareaDocument());
+  vi.stubGlobal('document', fakeDocument());
   fetchMock = vi.fn(reply(200, { scopeDescription: null }));
   vi.stubGlobal('fetch', fetchMock);
 });
@@ -265,32 +242,16 @@ describe('saving', () => {
     expect(saveButton(rebuilt).disabled).toBe(false);
   });
 
-  it('gives the rebuilt box the focus, the selection and the scroll of the one it replaces', async () => {
+  it('gives the rebuilt box the scroll position of the one it replaces', async () => {
     const { project, tree } = open('manager', 'a stored paragraph');
-    const before = await inTheMiddleOfTyping(tree);
+    const before = enter(tree);
+    before.scrollTop = 40;
+    fire(before, 'scroll');
 
-    // Chrome's order: the blur arrives while the node being removed still says it is connected.
-    fire(before, 'blur');
-    before.isConnected = false;
     const after = box(renderMcpAccess(project)) as TextBox;
     after.isConnected = true;
     await microtasks();
 
-    expect(after.focus).toHaveBeenCalledWith({ preventScroll: true });
-    expect(after).toMatchObject({ selectionStart: 2, selectionEnd: 7, selectionDirection: 'backward', scrollTop: 40 });
-  });
-
-  it('does not take the focus back once the operator has left the box', async () => {
-    const { project, tree } = open('manager', 'a stored paragraph');
-    const before = await inTheMiddleOfTyping(tree);
-
-    fire(before, 'blur');
-    await microtasks();
-    const after = box(renderMcpAccess(project)) as TextBox;
-    after.isConnected = true;
-    await microtasks();
-
-    expect(after.focus).not.toHaveBeenCalled();
     expect(after.scrollTop).toBe(40);
   });
 
@@ -315,119 +276,244 @@ describe('saving', () => {
   });
 });
 
-describe('the poll while the box has focus', () => {
-  /** The real `schedule()` of app.js, which boots a whole dashboard on import, run on its own. */
-  async function pollDelay(): Promise<number> {
-    const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-    const source = /^function schedule\(\) \{$[\s\S]*?^\}$/m.exec(app)?.[0];
-    if (!source) throw new Error('app.js has no schedule()');
-    expect(app).toMatch(/^import \{[^}]*\bisEditingScope\b[^}]*\} from '\.\/mcp\.js';$/m);
-
-    let delay = 0;
-    const scope = {
-      state: { ...state, projects: [], search: { focused: false }, audit: { focusKey: null } },
-      isActive: () => false,
-      isWatching: () => false,
-      isEditingScope,
-      refresh: () => {},
-      clearTimeout: () => {},
-      setTimeout: (_run: unknown, ms: number) => {
-        delay = ms;
-      },
-      POLL_ACTIVE_MS: 2000,
-      POLL_IDLE_MS: 15000,
-      POLL_WATCH_MS: 4000,
-      POLL_TYPING_MS: 30000,
-    };
-    new Function(...Object.keys(scope), `${source}\nschedule();`)(...Object.values(scope));
-    return delay;
-  }
+describe('the box in use, for app.js to leave #detail alone', () => {
+  let released: ReturnType<typeof vi.fn>;
+  let pointer: EventTarget;
 
   beforeEach(() => {
     state.view = 'projects';
+    released = vi.fn();
+    bus.addEventListener('scope-released', released);
+    pointer = new EventTarget();
+    watchPointer(pointer);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    pointer.dispatchEvent(new Event('pointerup'));
+    // Whatever a case left to be announced is announced before the next one listens.
+    await nextTask();
+    bus.removeEventListener('scope-released', released);
     state.view = 'projects';
   });
 
-  it('slows down while a manager is in the box, and not after leaving it', async () => {
+  it('is in use from focus until the keyboard leaves it', async () => {
     const { tree } = open('manager', 'stored');
-    expect(await pollDelay()).toBe(15000);
-
-    const textarea = await inTheMiddleOfTyping(tree);
-    expect(await pollDelay()).toBe(30000);
-
-    fire(textarea, 'blur');
-    await microtasks();
-    expect(await pollDelay()).toBe(15000);
-  });
-
-  it('is still slow right after a rebuild, before the new box has its focus back', async () => {
-    const { project, tree } = open('manager', 'stored');
-    const before = await inTheMiddleOfTyping(tree);
-
-    fire(before, 'blur');
-    before.isConnected = false;
-    const after = box(renderMcpAccess(project)) as TextBox;
-    after.isConnected = true;
-
+    expect(isEditingScope()).toBe(false);
+    const textarea = enter(tree);
     expect(isEditingScope()).toBe(true);
-    await microtasks();
-    expect(isEditingScope()).toBe(true);
-  });
 
-  it('keeps its claim when only the window loses focus', async () => {
-    const { tree } = open('manager', 'stored');
-    const textarea = await inTheMiddleOfTyping(tree);
-    Object.assign(document, { activeElement: textarea });
-
-    fire(textarea, 'blur');
-    await microtasks();
-
-    expect(isEditingScope()).toBe(true);
-  });
-
-  it('does not count a box that has left the screen', async () => {
-    const { tree } = open('manager', 'stored');
-    const textarea = await inTheMiddleOfTyping(tree);
-
-    textarea.isConnected = false;
+    leave(textarea);
+    await nextTask();
 
     expect(isEditingScope()).toBe(false);
-    expect(await pollDelay()).toBe(15000);
+    expect(released).toHaveBeenCalledTimes(1);
   });
 
-  it('does not count after another view or project is chosen', async () => {
+  it('is still in use with the focus on a Save that can be pressed, so Tab then Enter works', () => {
+    const { tree } = open('manager', 'stored');
+    const textarea = enter(tree);
+    type(tree, 'changed');
+
+    leave(textarea, saveButton(tree));
+    expect(isEditingScope()).toBe(true);
+
+    saveButton(tree).disabled = true;
+    expect(isEditingScope()).toBe(false);
+  });
+
+  it('stays in use until the press that left it has been released and clicked', async () => {
+    const { tree } = open('manager', 'stored');
+    const textarea = enter(tree);
+
+    pointer.dispatchEvent(new Event('pointerdown'));
+    leave(textarea);
+    await nextTask();
+    expect(isEditingScope()).toBe(true);
+    expect(released).not.toHaveBeenCalled();
+
+    pointer.dispatchEvent(new Event('pointerup'));
+    // `click` is dispatched in the same task as the release, so nothing may have been drawn yet.
+    expect(released).not.toHaveBeenCalled();
+    await nextTask();
+    expect(released).toHaveBeenCalledTimes(1);
+    expect(isEditingScope()).toBe(false);
+  });
+
+  it('is released by a press that ends without a pointerup', async () => {
+    for (const end of ['pointercancel', 'contextmenu']) {
+      released.mockClear();
+      const { tree } = open('manager', 'stored');
+      const textarea = enter(tree);
+      pointer.dispatchEvent(new Event('pointerdown'));
+      leave(textarea);
+      pointer.dispatchEvent(new Event(end));
+      await nextTask();
+      expect(released, end).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('stays in use when only the window loses focus', async () => {
+    const { tree } = open('manager', 'stored');
+    const textarea = enter(tree);
+
+    fire(textarea, 'blur');
+    await nextTask();
+
+    expect(isEditingScope()).toBe(true);
+  });
+
+  it('is not in use once another view or project is chosen, or the box has left the screen', () => {
     const { project, tree } = open('manager', 'stored');
-    await inTheMiddleOfTyping(tree);
+    const textarea = enter(tree);
 
     state.view = 'users';
     expect(isEditingScope()).toBe(false);
     state.view = 'projects';
     state.selectedId = `${project.id}-other`;
     expect(isEditingScope()).toBe(false);
+    state.selectedId = project.id;
+    textarea.isConnected = false;
+    expect(isEditingScope()).toBe(false);
   });
 
-  it('forgets the focus of a box removed with nothing to replace it, as when the view changes', async () => {
+  it('is not in use for a deleted project or a role taken away, so the screen cannot go stale', () => {
     const { project, tree } = open('manager', 'stored');
-    const before = await inTheMiddleOfTyping(tree);
+    enter(tree);
 
-    fire(before, 'blur');
-    before.isConnected = false;
-    await microtasks();
+    state.projects = [{ ...project, access: 'viewer' }];
+    expect(isEditingScope()).toBe(false);
+    state.projects = [];
+    expect(isEditingScope()).toBe(false);
+  });
+
+  it('does not carry over to a box built later', () => {
+    const { project, tree } = open('manager', 'stored');
+    enter(tree);
 
     const later = box(renderMcpAccess(project)) as TextBox;
     later.isConnected = true;
-    await microtasks();
-    expect(later.focus).not.toHaveBeenCalled();
+
     expect(isEditingScope()).toBe(false);
   });
 
-  it('does not count a read-only box', async () => {
+  it('never counts a read-only box', () => {
     const { tree } = open('viewer', 'Read me.');
-    await inTheMiddleOfTyping(tree);
+    enter(tree);
 
     expect(isEditingScope()).toBe(false);
+  });
+});
+
+describe('app.js while the box is in use', () => {
+  /** The real render gate and catch-up of app.js, which boots a whole dashboard on import, run on their own. */
+  async function detail(editing: { now: boolean }) {
+    const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+    const part = (name: string) => {
+      const source = new RegExp(`^function ${name}\\(\\) \\{$[\\s\\S]*?^\\}$`, 'm').exec(app)?.[0];
+      if (!source) throw new Error(`app.js has no ${name}()`);
+      return source;
+    };
+    expect(app).toContain("onBus('scope-released', drawHeldDetail);");
+
+    const button = () => {
+      const node = { tagName: 'BUTTON', id: '', textContent: 'New token', getAttribute: () => null, focus: vi.fn() };
+      return node;
+    };
+    let nodes = [button()];
+    const main = {
+      replaceChildren: vi.fn(() => {
+        nodes = [];
+      }),
+      append: vi.fn(() => {
+        nodes = [button()];
+      }),
+      contains: (node: unknown) => nodes.includes(node as ReturnType<typeof button>),
+      querySelectorAll: () => nodes,
+    };
+    const doc: { activeElement: unknown } = { activeElement: null };
+    const scope = {
+      $: () => main,
+      document: doc,
+      state: { view: 'users' },
+      captureSearchFocus: () => {},
+      captureAuditFocus: () => {},
+      isEditingScope: () => editing.now,
+      renderUsersView: () => ({}),
+    };
+    const run = new Function(
+      ...Object.keys(scope),
+      `let detailHeld = false;\n${part('renderDetail')}\n${part('drawHeldDetail')}\nreturn { renderDetail, drawHeldDetail };`,
+    )(...Object.values(scope)) as { renderDetail: () => void; drawHeldDetail: () => void };
+    return { ...run, main, doc, focused: () => nodes[0] };
+  }
+
+  it('replaces nothing while the box is in use, and draws once it is left', async () => {
+    const editing = { now: true };
+    const { renderDetail, drawHeldDetail, main } = await detail(editing);
+
+    renderDetail();
+    renderDetail();
+    expect(main.replaceChildren).not.toHaveBeenCalled();
+
+    editing.now = false;
+    drawHeldDetail();
+    expect(main.replaceChildren).toHaveBeenCalledTimes(1);
+    // Caught up: leaving the box again draws nothing.
+    drawHeldDetail();
+    expect(main.replaceChildren).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws nothing on leaving the box when nothing was held back', async () => {
+    const { drawHeldDetail, main } = await detail({ now: false });
+    drawHeldDetail();
+    expect(main.replaceChildren).not.toHaveBeenCalled();
+  });
+
+  it('carries the focus to the new node of the control it had moved to', async () => {
+    const editing = { now: true };
+    const { renderDetail, drawHeldDetail, doc, focused } = await detail(editing);
+    renderDetail();
+    const before = focused();
+    doc.activeElement = before;
+    editing.now = false;
+
+    drawHeldDetail();
+
+    expect(focused()).not.toBe(before);
+    expect(focused()?.focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it('does not slow the poll for the box, only for the search box and the audit filters', async () => {
+    const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+    const source = /^function schedule\(\) \{$[\s\S]*?^\}$/m.exec(app)?.[0];
+    if (!source) throw new Error('app.js has no schedule()');
+
+    const delay = (focus: { search?: boolean; audit?: string } = {}) => {
+      let asked = 0;
+      const scope = {
+        state: { ...state, projects: [], search: { focused: focus.search ?? false }, audit: { focusKey: focus.audit ?? null } },
+        isActive: () => false,
+        isWatching: () => false,
+        isEditingScope,
+        refresh: () => {},
+        clearTimeout: () => {},
+        setTimeout: (_run: unknown, ms: number) => {
+          asked = ms;
+        },
+        POLL_ACTIVE_MS: 2000,
+        POLL_IDLE_MS: 15000,
+        POLL_WATCH_MS: 4000,
+        POLL_TYPING_MS: 30000,
+      };
+      new Function(...Object.keys(scope), `${source}\nschedule();`)(...Object.values(scope));
+      return asked;
+    };
+
+    state.view = 'projects';
+    enter(open('manager', 'stored').tree);
+    expect(isEditingScope()).toBe(true);
+    expect(delay()).toBe(15000);
+    expect(delay({ search: true })).toBe(30000);
+    expect(delay({ audit: 'actor' })).toBe(30000);
   });
 });
