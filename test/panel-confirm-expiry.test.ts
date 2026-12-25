@@ -62,7 +62,14 @@ beforeEach(() => {
   state.me = { id: 'u1', username: 'root', role: 'root', projects: {} };
   state.projects = [{ id: 'p1', name: 'handbook', status: 'idle', access: 'manager' }];
   state.selectedId = 'p1';
-  Object.assign(state, { confirmDelete: null, confirmDeleteSource: null, confirmTimer: null });
+  Object.assign(state, {
+    confirmDelete: null,
+    confirmDeleteSource: null,
+    confirmDeleteUser: null,
+    confirmDeleteApiToken: null,
+    confirmUnlinkOidc: false,
+    confirmTimers: {},
+  });
 });
 
 afterEach(() => {
@@ -162,6 +169,103 @@ describe('the two Deletes of app.js, clicked on the button that was drawn', () =
       await vi.advanceTimersByTimeAsync(0);
 
       expect(sent(fetchMock)).toEqual([]);
+    });
+  }
+
+  // Both Deletes are on one screen, so one confirmation can be opened while the other still stands.
+  for (const [first, second] of [CASES, [CASES[1], CASES[0]]] as const) {
+    it(`${first.what} then ${second.what}: each runs out on its own, and one click sends no DELETE`, async () => {
+      const { projectDeleteButton, sourceDeleteButton } = await deletes();
+      const draw = ({ what }: (typeof CASES)[number]) =>
+        what === 'project' ? projectDeleteButton(state.projects[0], false) : sourceDeleteButton(state.projects[0], SOURCE, false);
+
+      click(draw(first));
+      await vi.advanceTimersByTimeAsync(2_000);
+      click(draw(second));
+
+      // Past the first one's window and inside the second's.
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(state[first.stateKey]).toBeNull();
+      expect(state[second.stateKey]).toBe(second.id);
+      click(draw(first));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent(fetchMock)).toEqual([]);
+
+      // And the second one's runs out too, although the first was armed again meanwhile.
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(state[second.stateKey]).toBeNull();
+      click(draw(second));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent(fetchMock)).toEqual([]);
+    });
+  }
+});
+
+describe('every confirmation that expires', () => {
+  /** The real `ask…` functions of the four panels, run on their own. */
+  async function asks() {
+    const files = {
+      'app.js': ['askDelete', 'askDeleteSource'],
+      'queries.js': ['askPurge'],
+      'tokens.js': ['askRevoke', 'askUnlinkOidc'],
+      'users.js': ['askDeleteUser'],
+    };
+    const sources = await Promise.all(
+      Object.entries(files).map(async ([file, names]) => {
+        const text = await readFile(new URL(`../public/${file}`, import.meta.url), 'utf8');
+        return names.map((name) => {
+          const source = new RegExp(`^function ${name}\\([^)]*\\) \\{$[\\s\\S]*?^\\}$`, 'm').exec(text)?.[0];
+          if (!source) throw new Error(`${file} has no ${name}()`);
+          return source;
+        });
+      }),
+    );
+    const scope = { state, emit: () => {}, renderDetail: () => {}, disarmButton: () => {}, icon: () => null, setTimeout, clearTimeout };
+    const names = Object.values(files).flat();
+    const made = new Function(...Object.keys(scope), `${sources.flat().join('\n')}\nreturn { ${names.join(', ')} };`)(
+      ...Object.values(scope),
+    ) as Record<string, (arg?: { id: string }) => void>;
+    return names.map(
+      (name) =>
+        (id = 'x1') =>
+          made[name]?.({ id }),
+    );
+  }
+
+  const armedOnes = () =>
+    [
+      state.confirmDelete,
+      state.confirmDeleteSource,
+      state.queries.confirmPurge,
+      state.confirmDeleteApiToken,
+      state.confirmUnlinkOidc,
+      state.confirmDeleteUser,
+    ].filter(Boolean).length;
+
+  it('runs out whatever was opened after it, in either order', async () => {
+    const opened = await asks();
+    for (const order of [opened, [...opened].reverse()]) {
+      for (const ask of order) ask();
+      expect(armedOnes()).toBe(6);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(armedOnes()).toBe(0);
+    }
+  });
+
+  // The same id is the case that needs the old timer cleared: left running, it would match and disarm early.
+  for (const [what, second] of [
+    ['a second project', 'x2'],
+    ['the same project, asked again,', 'x1'],
+  ] as const) {
+    it(`gives ${what} its whole window when the first one’s is nearly over`, async () => {
+      const [askDelete] = await asks();
+      askDelete?.('x1');
+      await vi.advanceTimersByTimeAsync(5_000);
+      askDelete?.(second);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(state.confirmDelete).toBe(second);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(state.confirmDelete).toBeNull();
     });
   }
 });

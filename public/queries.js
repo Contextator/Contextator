@@ -793,8 +793,8 @@ function samples(title, rows) {
 function askPurge() {
   state.queries.confirmPurge = true;
   emit('render');
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => {
+  clearTimeout(state.confirmTimers.purge);
+  state.confirmTimers.purge = setTimeout(() => {
     state.queries.confirmPurge = false;
     disarmButton('purge', 'Clear the log');
     emit('render');

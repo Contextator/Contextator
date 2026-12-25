@@ -206,7 +206,8 @@ export const state = {
     caret: 0,
   },
   confirmDelete: null,
-  confirmTimer: null,
+  /** One expiry per kind of confirmation: opening one must not cancel another's, which would leave it armed for good. */
+  confirmTimers: {},
   timer: null,
   redirecting: false,
 };

@@ -32,6 +32,7 @@ could change a public contract in a minor version.
 
 ### Fixed
 
+- **Opening a second delete confirmation in the dashboard no longer leaves the first one armed for one-click delete.**
 - **A file whose text carries NUL characters no longer fails the whole index run** (#111). PostgreSQL does not store
   U+0000 in a text column, so one PDF whose `Title` a scanner driver had padded with it, or one text file containing
   it, ended the run with `invalid byte sequence for encoding "UTF8": 0x00`, and every later run stopped at the same

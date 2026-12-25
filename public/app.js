@@ -1149,8 +1149,8 @@ function clickDelete(project) {
 function askDelete(project) {
   state.confirmDelete = project.id;
   renderDetail();
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => {
+  clearTimeout(state.confirmTimers.project);
+  state.confirmTimers.project = setTimeout(() => {
     if (state.confirmDelete === project.id) {
       state.confirmDelete = null;
       disarmButton('project', icon('trash'), 'Delete');
@@ -1257,8 +1257,8 @@ function clickDeleteSource(project, source) {
 function askDeleteSource(source) {
   state.confirmDeleteSource = source.id;
   renderDetail();
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => {
+  clearTimeout(state.confirmTimers.source);
+  state.confirmTimers.source = setTimeout(() => {
     if (state.confirmDeleteSource === source.id) {
       state.confirmDeleteSource = null;
       disarmButton('source', 'Delete');
