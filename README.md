@@ -127,11 +127,11 @@ Building the image from source instead of pulling it:
 [Build the image yourself](https://contextator.com/en/docs/installation/#build-the-image-yourself).
 
 **Tags.** `latest` is the newest stable release; `1` (from `1.0.0` on) tracks the newest release of the
-`1.x` major line; `1.0` tracks the latest patch inside the `1.0.x` line; `1.0.0` is one exact, immutable
+`1.x` major line; `1.1` tracks the latest patch inside the `1.1.x` line; `1.1.0` is one exact, immutable
 release. Pin a versioned tag for anything you upgrade deliberately by setting `CONTEXTATOR_TAG` in `.env`
-(e.g. `CONTEXTATOR_TAG=1.0.0`) and running `docker compose up -d` — this reads at every start, not only
+(e.g. `CONTEXTATOR_TAG=1.1.0`) and running `docker compose up -d` — this reads at every start, not only
 the first. Every one of those tags from `0.2.0` on has a `-slim` twin — `latest-slim`, `1-slim`,
-`1.0-slim`, `1.0.0-slim` — which is described in [Bringing your own
+`1.1-slim`, `1.1.0-slim` — which is described in [Bringing your own
 PostgreSQL](docs/deployment.md#bringing-your-own-postgresql).
 
 ## Usage

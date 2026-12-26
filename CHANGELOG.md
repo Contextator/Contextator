@@ -10,6 +10,8 @@ could change a public contract in a minor version.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-26
+
 ### Added
 
 - **A project can describe what it holds** (#110, ADR-0141). `PATCH /api/projects/:id/scope-description` (a manager's)
@@ -1247,7 +1249,8 @@ First published release. `0.1.0` describes what the product does, not what chang
   PostgreSQL and the app. The schema updates itself on startup, and `npm run reset-password` ships
   inside the image as a last-resort recovery tool.
 
-[Unreleased]: https://github.com/Contextator/Contextator/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Contextator/Contextator/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Contextator/Contextator/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Contextator/Contextator/compare/v0.7.0...v1.0.0
 [0.7.0]: https://github.com/Contextator/Contextator/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/Contextator/Contextator/compare/v0.6.0...v0.6.1
