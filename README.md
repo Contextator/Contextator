@@ -6,8 +6,9 @@ Self-hosted MCP server that turns your documentation into one semantically searc
 [![Contextator/Contextator MCP server](https://glama.ai/mcp/servers/Contextator/Contextator/badges/score.svg)](https://glama.ai/mcp/servers/Contextator/Contextator)
 
 Give a project its document sources — mounted folders, git repositories, uploaded archives, a Notion
-workspace, a Confluence Cloud site or Data Center instance, a published documentation site — and it becomes
-its own [Model Context Protocol](https://modelcontextprotocol.io) endpoint that AI agents (Cursor, Claude Code,
+workspace, a Confluence Cloud site or Data Center instance, a published documentation site, an S3 bucket,
+Google Drive folders, a repository's GitHub issues — and it becomes its own
+[Model Context Protocol](https://modelcontextprotocol.io) endpoint that AI agents (Cursor, Claude Code,
 Claude Desktop, …) can search:
 
 ```text
@@ -25,7 +26,8 @@ the app, and is free software under the **AGPL-3.0-or-later** with a commercial 
   sees `/mcp/mobile`.
 - **Many sources per project.** A local directory, a git repository (or one subdirectory of it), an upload of
   files/folders/`.zip`/`.tar.gz`/`.rar`, a Notion workspace, a Confluence Cloud site or Data Center instance,
-  or a published documentation site read from its `sitemap.xml`, combined into one searchable endpoint. See
+  a published documentation site, an S3-compatible bucket, Google Drive folders shared with a service account, or
+  the issues of a GitHub repository, combined into one searchable endpoint. See
   [Document sources](docs/document-sources.md).
 - **100 % local by default.** Embeddings are generated on the CPU with
   [transformers.js](https://huggingface.co/docs/transformers.js) (`Xenova/multilingual-e5-small`, a retrieval
