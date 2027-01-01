@@ -1,15 +1,18 @@
 # Contextator
 
 **Self-hosted, multi-tenant MCP documentation server.** Give a project its document sources —
-mounted folders, git repositories, uploaded archives, a Notion workspace, a Confluence Cloud site —
-and it becomes its own [Model Context Protocol](https://modelcontextprotocol.io) endpoint that AI
-agents (Cursor, Claude Code, Claude Desktop, …) can search semantically at
+mounted folders, git repositories, uploaded archives, a Notion workspace, a Confluence Cloud site or
+Data Center instance, a published documentation site, an S3 bucket, Google Drive folders, a
+repository's GitHub issues — and it becomes its own
+[Model Context Protocol](https://modelcontextprotocol.io) endpoint that AI agents (Cursor, Claude Code, Claude Desktop, …) can search semantically at
 `http://localhost:3444/mcp/<project-name>`.
 
 - **One URL per project, fully isolated.** Each project has its own document collection and vector
   embeddings; a client connected to `/mcp/billing` never sees `/mcp/mobile`.
 - **Many sources per project.** Local directories, git repositories, uploaded files/archives, a
-  Notion workspace or a Confluence Cloud site — combined into one searchable endpoint.
+  Notion workspace, a Confluence Cloud site or Data Center instance, a published documentation site,
+  an S3-compatible bucket, Google Drive folders or the issues of a GitHub repository — combined into
+  one searchable endpoint.
 - **100 % local by default.** Embeddings are generated on the CPU with transformers.js. Switch to
   OpenAI embeddings with two environment variables.
 - **Admin dashboard** to manage projects and sources, and **accounts with roles** — `root`, `admin`,

@@ -47,4 +47,4 @@ jobs:
           password: "${{ secrets.DOCKERHUB_TOKEN }}"
           repository: contextator/contextator
           readme-filepath: DOCKERHUB.md
-          short-description: "Self-hosted, multi-tenant MCP documentation server: PostgreSQL + pgvector in one container."
+          short-description: "Self-hosted MCP server for private docs: search Git, Notion, Confluence, Drive, S3 in one endpoint."
